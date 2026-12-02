@@ -420,6 +420,9 @@ class UbuntuShellActivity : AppCompatActivity() {
         }
         val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val quickCmds = listOf(
+            "run-brain",
+            "detect-ip",
+            "expose-port",
             "winecfg",
             "box64",
             "linux",
@@ -432,10 +435,12 @@ class UbuntuShellActivity : AppCompatActivity() {
             "vkcube",
             "art-ndk",
             "gcc app.c",
+            "ip addr",
             "uname -a",
             "free -m",
             "df -h",
             "notify-send WineDroid GPUAtiva",
+            "xdg-open http://127.0.0.1:8080",
             "apt install clang",
             "help"
         )

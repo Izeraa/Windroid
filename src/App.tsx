@@ -25,35 +25,35 @@ interface AuditItem {
 const AUDIT_FIXES: AuditItem[] = [
   {
     area: 'GitHub Actions CI',
-    title: 'Aceitação de licenças Android SDK / NDK / CMake e validação prévia Kotlin',
+    title: 'Correção do sdkmanager (sem pacote tools obsoleto) e Release automática',
     detail:
-      'O workflow anterior executava sdkmanager sem aceitar licenças interativas, causando falha ou travamento no runner ubuntu-latest ao baixar NDK 27 e CMake 3.22.1.',
-    files: '.github/workflows/build-apk.yml · gradle/wrapper/gradle-wrapper.properties · gradle.properties · app/build.gradle.kts',
-    outcome: 'Aceita licenças automaticamente, valida compileDebugKotlin antes do assembleDebug e publica o APK com SHA-256.',
+      'Substituímos android-actions/setup-android@v3 (que falhava com Failed to find package tools) por configuração direta via sdkmanager pré-instalado, aceitando licenças para NDK 27 e CMake 3.22.1.',
+    files: '.github/workflows/build-apk.yml · winedroid-project/.github/workflows/build-apk.yml',
+    outcome: 'Compila app-debug.apk automaticamente a cada push e publica em Artifacts + GitHub Releases (latest-apk).',
   },
   {
-    area: 'Compositor C / JNI',
-    title: 'Correção de race condition (SIGSEGV) e polling real no socket wayland-0',
+    area: 'Tela Principal (WaylandDroid 1-2-3)',
+    title: '1. Ligar o Cérebro · 2. Link do GitHub · 3. Baixar e Empacotar',
     detail:
-      'main_compositor.c e wayland_bridge_jni.c acessavam ANativeWindow* sem mutex entre a thread de renderização e surfaceDestroyed(), além de nunca chamar accept() no socket Unix.',
-    files: 'app/src/main/cpp/wayland_wire_server.h · main_compositor.c · wayland_bridge_jni.c · CompositorActivity.kt',
-    outcome: 'Sincronização com pthread_mutex_t, accept() não-bloqueante de até 16 clientes, resize dinâmico e clique direito real.',
+      'Tela inicial restaurada com o fluxo orquestrador .llamafile original: ligar o cérebro e expor IP:Porta, baixar repositórios do GitHub + listar apps criados e baixar/empacotar modelos via ModelCatalog.',
+    files: 'BridgeActivity.kt · BridgeSessionService.kt · ModelCatalog.kt',
+    outcome: '17 presets .llamafile/.gguf com retomada HTTP Range, zipalign, detecção automática de rede e abertura direta no navegador.',
   },
   {
-    area: 'Motor WineDroid (Windows)',
-    title: 'Aba Programas Windows · Wine + Box64 + DXVK/WineD3D',
+    area: 'Compositor C11 & Programas Windows',
+    title: 'Compositor Wayland NDK sem SIGSEGV + Aba Windows (Wine + Box64)',
     detail:
-      'Separação completa do Llama Programmer: aba dedicada para executar arquivos .exe/.msi via Box64 + Wine64 com DXVK (Vulkan), WineD3D Zink ou VirGL.',
-    files: 'BridgeActivity.kt · UbuntuContainerManager.kt · UbuntuShellEngine.kt',
-    outcome: 'Scanner automático em WaylandDroid/wine-apps/, desktop virtual configurável e instalação guiada de Wine + Box64 + DXVK.',
+      'main_compositor.c e wayland_bridge_jni.c sincronizados com pthread_mutex_t e accept() real em wayland-0, integrados à aba dedicada de programas .exe/.msi via Box64 + Wine64 + DXVK/WineD3D.',
+    files: 'wayland_wire_server.h · main_compositor.c · wayland_bridge_jni.c · CompositorActivity.kt',
+    outcome: 'Scanner em WaylandDroid/wine-apps/, desktop virtual configurável e renderização OpenGL ES / Vulkan estável.',
   },
   {
-    area: 'Tradutor Linux & Interface',
-    title: 'Aba Programas Linux (Wayland / ELF / AppImage / Box64) + Contraste UI',
+    area: 'Programas Linux & Container Ubuntu',
+    title: 'Aba Linux (ELF ARM64 / x86_64 Box64 / AppImage) + Aba Ubuntu 24.04',
     detail:
-      'Aba dedicada ao tradutor original do WaylandDroid: detecta binários ELF ARM64/x86_64, .AppImage, .sh e .deb em WaylandDroid/linux-apps/ e baixa projetos do GitHub.',
-    files: 'BridgeActivity.kt · UbuntuContainerManager.kt · UbuntuShellActivity.kt · BridgeSessionService.kt',
-    outcome: 'Execução ARM64 nativa ou x86_64 via Box64 no PRoot com Wayland/Xwayland, Spinners escuros corrigidos e SO_REUSEADDR.',
+      'Tradutor para binários ELF ARM64 nativos e x86_64 via Box64, .AppImage, .sh e .deb em WaylandDroid/linux-apps/, somado ao container Ubuntu 24.04 PRoot (ART/NDK + OpenGL/Vulkan), Termux e Forwarder LAN.',
+    files: 'BridgeActivity.kt · UbuntuContainerManager.kt · UbuntuShellEngine.kt · UbuntuShellActivity.kt',
+    outcome: 'Execução Wayland/Xwayland completa, Spinners escuros com alto contraste e chips rápidos no shell local.',
   },
 ];
 
