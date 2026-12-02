@@ -221,7 +221,12 @@ git push origin main`;
       {/* Sidebar */}
       <aside className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-800 bg-[#0F172A] flex flex-col justify-between">
         <div>
-          <div className="px-5 py-4 border-b border-slate-800">
+          <div className="px-5 py-4 border-b border-slate-800 flex items-center gap-3">
+            <img
+              src="/assets/aistudio/file_00000000d698820e8723d8d59002cfb3_c96c8178.png"
+              alt="Logo WineDroid"
+              className="h-9 w-9 rounded-lg object-cover shrink-0 border border-red-900/60"
+            />
             <span className="text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
               WineDroid Studio
             </span>

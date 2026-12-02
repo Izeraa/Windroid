@@ -26,6 +26,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -476,18 +477,35 @@ class BridgeActivity : AppCompatActivity() {
         }
 
         // Header
-        root.addView(TextView(this).apply {
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        headerRow.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_app_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply {
+                marginEnd = dp(12)
+            }
+        })
+        val headerTextCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        headerTextCol.addView(TextView(this).apply {
             text = "WineDroid"
             setTextColor(Color.parseColor("#F8FAFC"))
             textSize = 22f
             setTypeface(null, Typeface.BOLD)
         })
-        root.addView(TextView(this).apply {
+        headerTextCol.addView(TextView(this).apply {
             text = "Orquestrador Wayland/XDG · Container Ubuntu 24.04 aarch64 · Windows & Linux"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 12f
-            setPadding(0, dp(2), 0, dp(10))
         })
+        headerRow.addView(headerTextCol)
+        root.addView(headerRow)
 
         // Storage path indicator
         val storageCard = LinearLayout(this).apply {
