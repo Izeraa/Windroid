@@ -1,0 +1,6 @@
+{
+  "name": "WineDroid Studio",
+  "description": "WineDroid Android & GitHub Actions build repair console, Wayland C/JNI compositor audit, and Wine/Box64/DXVK package exporter.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

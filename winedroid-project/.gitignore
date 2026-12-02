@@ -1,0 +1,11 @@
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+# Large model/runtime binaries should not be committed by default
+*.gguf
+*.llamafile
+*.apk

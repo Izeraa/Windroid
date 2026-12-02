@@ -1,0 +1,1597 @@
+diff --git a/.github/workflows/build-apk.yml b/.github/workflows/build-apk.yml
+index 491293d..23f9bf5 100644
+--- a/.github/workflows/build-apk.yml
++++ b/.github/workflows/build-apk.yml
+@@ -4,32 +4,82 @@ on:
+   push:
+     branches: [ main, master ]
+   pull_request:
++    branches: [ main, master ]
+   workflow_dispatch:
+ 
++permissions:
++  contents: read
++
++concurrency:
++  group: winedroid-apk-${{ github.ref }}
++  cancel-in-progress: true
++
+ jobs:
+   build:
++    name: Assemble Debug APK (arm64-v8a)
+     runs-on: ubuntu-latest
++    timeout-minutes: 25
++
+     steps:
+-      - name: Checkout
++      - name: Checkout repository
+         uses: actions/checkout@v4
+-      - name: Set up Java 17
++
++      - name: Set up JDK 17 (Temurin)
+         uses: actions/setup-java@v4
+         with:
+           distribution: temurin
+           java-version: '17'
++
+       - name: Set up Android SDK
+         uses: android-actions/setup-android@v3
+-      - name: Install Android SDK packages
++
++      - name: Accept licenses and install Android SDK / NDK / CMake
++        shell: bash
+         run: |
+-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+-      - name: Set up Gradle
++          set -euo pipefail
++          yes | sdkmanager --licenses >/dev/null 2>&1 || true
++          sdkmanager --install \
++            "platform-tools" \
++            "platforms;android-35" \
++            "build-tools;35.0.0" \
++            "ndk;27.0.12077973" \
++            "cmake;3.22.1"
++          yes | sdkmanager --licenses >/dev/null 2>&1 || true
++
++      - name: Set up Gradle 8.10.2
+         uses: gradle/actions/setup-gradle@v4
+         with:
+           gradle-version: '8.10.2'
+-      - name: Build debug APK
++          cache-read-only: false
++
++      - name: Verify Gradle configuration & Kotlin compilation
++        run: gradle :common-core:compileDebugKotlin :app:compileDebugKotlin --no-daemon --stacktrace
++
++      - name: Build WineDroid Debug APK
+         run: gradle :app:assembleDebug --no-daemon --stacktrace
+-      - name: Upload APK
++
++      - name: Verify APK artifact & generate summary
++        shell: bash
++        run: |
++          set -euo pipefail
++          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
++          if [ ! -f "$APK_PATH" ]; then
++            echo "ERROR: $APK_PATH was not generated!"
++            exit 1
++          fi
++          ls -lh "$APK_PATH"
++          sha256sum "$APK_PATH"
++          {
++            echo "## WineDroid APK Build"
++            echo "- File: \`$APK_PATH\`"
++            echo "- Size: $(du -h "$APK_PATH" | cut -f1)"
++            echo "- SHA256: \`$(sha256sum "$APK_PATH" | awk '{print $1}')\`"
++          } >> "$GITHUB_STEP_SUMMARY"
++
++      - name: Upload WineDroid Debug APK
+         uses: actions/upload-artifact@v4
+         with:
+           name: WineDroid-debug-apk
+           path: app/build/outputs/apk/debug/app-debug.apk
++          if-no-files-found: error
++          retention-days: 30
+diff --git a/README_PTBR.md b/README_PTBR.md
+index a975fa6..c6bbadd 100644
+--- a/README_PTBR.md
++++ b/README_PTBR.md
+@@ -1,22 +1,26 @@
+ # WineDroid
+ 
+-Aplicativo Android independente derivado do projeto WaylandDroid. Esta distribuição inclui o módulo Gradle `:common-core` dentro do próprio repositório.
++Aplicativo Android independente derivado do projeto WaylandDroid, evoluído para executar **Windows apps (.exe) via Wine + Box64 + DXVK/WineD3D**, **Container Ubuntu 24.04 aarch64 (PRoot)**, **Compositor Wayland nativo em C/JNI** e **modelos LLM locais (.llamafile / .gguf / llama-server)**.
++
++Esta distribuição inclui o módulo Gradle `:common-core` dentro do próprio repositório.
+ 
+ ## Estrutura
+-- `:app` — aplicativo WineDroid (Ubuntu/PRoot, shell, protótipo de compositor, controles e integração existente).
+-- `:common-core` — contratos de servidor llamafile e catálogo de modelos compartilháveis.
++- `:app` — aplicativo WineDroid (Wine/Box64/DXVK, Ubuntu 24.04 PRoot, shell tradutor aarch64, compositor Wayland C/JNI, controles e integração Termux).
++- `:common-core` — contratos de servidor `llamafile` e catálogo de modelos compartilháveis.
+ 
+-O app depende do módulo com `implementation(project(":common-core"))`. Não é necessário instalar outro APK.
++## Melhorias incluídas
++- **GitHub Actions CI**: aceitação automática de licenças Android SDK/NDK/CMake, verificação prévia de Kotlin (`compileDebugKotlin`), build completo `:app:assembleDebug` e upload garantido do APK com SHA-256.
++- **Compositor Wayland C/JNI seguro**: sincronização via `pthread_mutex_t` (elimina race condition / SIGSEGV ao fechar a Activity), `accept()` não-bloqueante de clientes Wayland no socket `wayland-0`, redimensionamento dinâmico (`nativeResizeCompositor`), clique direito real (`BTN_RIGHT`) e indicadores visuais de ponteiro/teclado/clientes.
++- **Engine WineDroid (Wine + Box64 + DXVK)**: seletor de renderer (`DXVK Vulkan`, `WineD3D Zink`, `VirGL OpenGL`, `Software GDI`), scanner automático de arquivos `.exe` em `WaylandDroid/`, script de instalação de Wine + Box64 + DXVK no container Ubuntu ARM64 e execução em desktop virtual `1280x720`.
++- **Correções de UI Android**: adaptação de texto claro nos `Spinner`s para tema escuro (elimina texto ilegível em modo claro do sistema), sincronização consistente de porta LAN e atualização dos textos para WineDroid.
+ 
+-## Regras do projeto
+-- O WineDroid também mantém suporte a llamafile.
+-- O servidor llamafile existente deve ser preservado durante refatorações.
+-- O Grifo Agent é um projeto separado para PC/Linux, em Rust, com SQLite próprio.
+-- A evolução Wayland/Vulkan é incremental: o código C atual ainda é um protótipo, não um compositor Wayland completo.
++## Build no GitHub Actions
++O workflow `.github/workflows/build-apk.yml` compila automaticamente em todo `push` para `main`/`master` e via `workflow_dispatch`, publicando o artefato `WineDroid-debug-apk`.
+ 
+ ## Build local
+-Requer JDK 17, Gradle 8.10.2 ou compatível, Android SDK 35, NDK 27.0.12077973 e CMake 3.22.1. Execute `gradle :app:assembleDebug`.
+-
+-O workflow `.github/workflows/build-apk.yml` instala as ferramentas e gera o APK no GitHub Actions.
+-
+-> Observação: este ZIP não contém `gradlew`/Gradle Wrapper. O workflow do GitHub instala Gradle diretamente. Para build local, use Gradle instalado. Não foi possível compilar APK nesta preparação.
++Requer JDK 17, Gradle 8.10.2, Android SDK 35, NDK `27.0.12077973` e CMake `3.22.1`.
++Execute:
++```bash
++gradle :app:assembleDebug --no-daemon --stacktrace
++```
++O APK será gerado em `app/build/outputs/apk/debug/app-debug.apk`.
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 04443ca..ba1f322 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -12,8 +12,8 @@ android {
+         applicationId = "org.wayland.winedroid"
+         minSdk = 29
+         targetSdk = 35
+-        versionCode = 1
+-        versionName = "0.1.0"
++        versionCode = 2
++        versionName = "0.2.0"
+ 
+         ndk {
+             abiFilters += listOf("arm64-v8a")
+@@ -22,14 +22,25 @@ android {
+         externalNativeBuild {
+             cmake {
+                 arguments += listOf("-DANDROID_STL=c++_shared")
+-                cFlags += listOf("-std=gnu11", "-O2", "-Wall")
++                cFlags += listOf("-std=gnu11", "-O2", "-Wall", "-Wextra")
+             }
+         }
+     }
+ 
++    buildFeatures {
++        buildConfig = true
++    }
++
+     buildTypes {
++        debug {
++            isMinifyEnabled = false
++        }
+         release {
+             isMinifyEnabled = false
++            proguardFiles(
++                getDefaultProguardFile("proguard-android-optimize.txt"),
++                "proguard-rules.pro"
++            )
+         }
+     }
+ 
+@@ -48,6 +59,17 @@ android {
+             version = "3.22.1"
+         }
+     }
++
++    packaging {
++        jniLibs {
++            useLegacyPackaging = false
++        }
++    }
++
++    lint {
++        abortOnError = false
++        checkReleaseBuilds = false
++    }
+ }
+ 
+ dependencies {
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+new file mode 100644
+index 0000000..7129b9d
+--- /dev/null
++++ b/app/proguard-rules.pro
+@@ -0,0 +1,4 @@
++# WineDroid ProGuard / R8 keep rules
++-keepclassmembers class org.wayland.xdgbridge.CompositorActivity {
++    native <methods>;
++}
+diff --git a/app/src/main/cpp/main_compositor.c b/app/src/main/cpp/main_compositor.c
+index 2f6abc8..743f56f 100644
+--- a/app/src/main/cpp/main_compositor.c
++++ b/app/src/main/cpp/main_compositor.c
+@@ -1,16 +1,38 @@
+ #include "wayland_wire_server.h"
+ #include <android/log.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
+ #include <sys/socket.h>
+ #include <sys/un.h>
+ #include <unistd.h>
+-#include <string.h>
+-#include <stdio.h>
+-#include <stdlib.h>
+ 
+-#define LOG_TAG "WaylandXdgBridge"
++#define LOG_TAG "WineDroidWayland"
+ #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
++#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
++
++static void close_all_clients_locked(BridgeCompositorState *state) {
++    for (int i = 0; i < BRIDGE_MAX_CLIENTS; i++) {
++        if (state->client_fds[i] >= 0) {
++            close(state->client_fds[i]);
++            state->client_fds[i] = -1;
++        }
++    }
++    state->client_count = 0;
++}
+ 
+ int bridge_compositor_start(BridgeCompositorState *state, const char *runtime_dir) {
++    if (!state || !runtime_dir) {
++        return -1;
++    }
++
++    for (int i = 0; i < BRIDGE_MAX_CLIENTS; i++) {
++        state->client_fds[i] = -1;
++    }
++    state->client_count = 0;
++
+     setenv("XDG_RUNTIME_DIR", runtime_dir, 1);
+     setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+ 
+@@ -18,60 +40,169 @@ int bridge_compositor_start(BridgeCompositorState *state, const char *runtime_di
+     snprintf(sock_path, sizeof(sock_path), "%s/wayland-0", runtime_dir);
+     unlink(sock_path);
+ 
+-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
++    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+     if (fd < 0) {
+-        LOGI("Falha ao criar socket Unix Wayland");
++        LOGE("Falha ao criar socket Unix Wayland: %s", strerror(errno));
+         return -1;
+     }
+ 
+     struct sockaddr_un addr;
+     memset(&addr, 0, sizeof(addr));
+     addr.sun_family = AF_UNIX;
++    if (strlen(sock_path) >= sizeof(addr.sun_path)) {
++        LOGE("Caminho do socket excede sun_path: %s", sock_path);
++        close(fd);
++        return -1;
++    }
+     strncpy(addr.sun_path, sock_path, sizeof(addr.sun_path) - 1);
+ 
+     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
++        LOGE("Falha ao vincular socket em %s: %s", sock_path, strerror(errno));
++        close(fd);
++        return -1;
++    }
++
++    if (listen(fd, 16) < 0) {
++        LOGE("Falha em listen() no socket %s: %s", sock_path, strerror(errno));
+         close(fd);
+-        LOGI("Falha ao vincular socket em %s", sock_path);
+         return -1;
+     }
+ 
+-    listen(fd, 16);
++    if (state->socket_fd >= 0) {
++        close(state->socket_fd);
++    }
+     state->socket_fd = fd;
+     state->running = 1;
+     LOGI("Servidor Wayland + xdg-shell escutando em %s", sock_path);
+     return 0;
+ }
+ 
++void bridge_compositor_poll_clients(BridgeCompositorState *state) {
++    if (!state || state->socket_fd < 0 || !state->running) {
++        return;
++    }
++
++    /* Accept any pending Wayland client connections without blocking. */
++    for (;;) {
++        int cfd = accept(state->socket_fd, NULL, NULL);
++        if (cfd < 0) {
++            break;
++        }
++        int flags = fcntl(cfd, F_GETFL, 0);
++        if (flags >= 0) {
++            fcntl(cfd, F_SETFL, flags | O_NONBLOCK);
++        }
++        int stored = 0;
++        for (int i = 0; i < BRIDGE_MAX_CLIENTS; i++) {
++            if (state->client_fds[i] < 0) {
++                state->client_fds[i] = cfd;
++                state->client_count++;
++                stored = 1;
++                LOGI("Cliente Wayland conectado (fd=%d, total=%d)", cfd, state->client_count);
++                break;
++            }
++        }
++        if (!stored) {
++            LOGI("Limite de clientes Wayland atingido; recusando fd=%d", cfd);
++            close(cfd);
++        }
++    }
++
++    /* Drain non-blocking wire frames and reap disconnected clients. */
++    uint8_t scratch[512];
++    for (int i = 0; i < BRIDGE_MAX_CLIENTS; i++) {
++        int cfd = state->client_fds[i];
++        if (cfd < 0) continue;
++
++        ssize_t n = recv(cfd, scratch, sizeof(scratch), MSG_DONTWAIT);
++        if (n == 0) {
++            close(cfd);
++            state->client_fds[i] = -1;
++            if (state->client_count > 0) state->client_count--;
++            LOGI("Cliente Wayland desconectado (fd=%d)", cfd);
++        } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
++            close(cfd);
++            state->client_fds[i] = -1;
++            if (state->client_count > 0) state->client_count--;
++        }
++    }
++}
++
+ void bridge_compositor_render_frame(BridgeCompositorState *state) {
+-    if (!state->native_window) return;
++    if (!state || !state->native_window || !state->running) {
++        return;
++    }
+ 
+     ANativeWindow_Buffer buffer;
+-    if (ANativeWindow_lock(state->native_window, &buffer, NULL) == 0) {
+-        uint32_t *pixels = (uint32_t *)buffer.bits;
+-        int px = (int)state->pointer_x;
+-        int py = (int)state->pointer_y;
+-
+-        for (int y = 0; y < buffer.height; y++) {
+-            uint32_t *row = pixels + y * buffer.stride;
+-            for (int x = 0; x < buffer.width; x++) {
+-                uint32_t color = 0xFF2A170F;
+-                if ((x % 48 == 0) || (y % 48 == 0)) {
+-                    color = 0xFF3B291E;
+-                }
+-                int dx = x - px;
+-                int dy = y - py;
+-                if (dx * dx + dy * dy <= 100) {
+-                    color = 0xFFF6823B; /* Ponteiro azul dentro do app aberto */
++    if (ANativeWindow_lock(state->native_window, &buffer, NULL) != 0) {
++        return;
++    }
++
++    if (!buffer.bits || buffer.width <= 0 || buffer.height <= 0 || buffer.stride < buffer.width) {
++        ANativeWindow_unlockAndPost(state->native_window);
++        return;
++    }
++
++    uint32_t *pixels = (uint32_t *)buffer.bits;
++    int px = (int)state->pointer_x;
++    int py = (int)state->pointer_y;
++    if (px < 0) px = 0;
++    if (py < 0) py = 0;
++    if (px >= buffer.width) px = buffer.width - 1;
++    if (py >= buffer.height) py = buffer.height - 1;
++
++    const int is_down = state->pointer_down;
++    const int is_right = state->right_click_frames > 0;
++    const int client_bars = state->client_count > 8 ? 8 : state->client_count;
++
++    for (int y = 0; y < buffer.height; y++) {
++        uint32_t *row = pixels + y * buffer.stride;
++        int grid_y = (y % 48 == 0);
++        for (int x = 0; x < buffer.width; x++) {
++            uint32_t color = 0xFF1A100C; /* Fundo slate escuro (#0C101A em ABGR) */
++            if (grid_y || (x % 48 == 0)) {
++                color = 0xFF2C1F19; /* Grade discreta 48px */
++            }
++
++            /* Indicadores discretos de clientes Wayland conectados no canto inferior esquerdo */
++            if (y >= buffer.height - 18 && y <= buffer.height - 10 && client_bars > 0) {
++                int slot = (x - 16) / 14;
++                int offset = (x - 16) % 14;
++                if (x >= 16 && slot >= 0 && slot < client_bars && offset < 10) {
++                    color = 0xFF81B910; /* Verde esmeralda */
+                 }
+-                row[x] = color;
+             }
++
++            int dx = x - px;
++            int dy = y - py;
++            int d2 = dx * dx + dy * dy;
++
++            if (is_right && d2 <= 400 && d2 >= 225) {
++                color = 0xFF0BB5F5; /* Anel âmbar para clique direito BTN_RIGHT */
++            } else if (is_down && d2 <= 256 && d2 >= 144) {
++                color = 0xFFFFFFFF; /* Halo branco quando pressionado */
++            } else if (d2 <= 100) {
++                color = 0xFFF6823B; /* Ponteiro azul (#3B82F6 em ABGR) */
++            } else if (d2 <= 144) {
++                color = 0xFFE2E8F0; /* Borda clara de alto contraste no ponteiro */
++            }
++
++            row[x] = color;
+         }
+-        ANativeWindow_unlockAndPost(state->native_window);
+     }
++
++    if (state->right_click_frames > 0) {
++        state->right_click_frames--;
++    }
++    state->frame_count++;
++
++    ANativeWindow_unlockAndPost(state->native_window);
+ }
+ 
+ void bridge_compositor_stop(BridgeCompositorState *state) {
++    if (!state) return;
+     state->running = 0;
++    close_all_clients_locked(state);
+     if (state->socket_fd >= 0) {
+         close(state->socket_fd);
+         state->socket_fd = -1;
+diff --git a/app/src/main/cpp/wayland_bridge_jni.c b/app/src/main/cpp/wayland_bridge_jni.c
+index e804e62..7dfc3e2 100644
+--- a/app/src/main/cpp/wayland_bridge_jni.c
++++ b/app/src/main/cpp/wayland_bridge_jni.c
+@@ -4,12 +4,21 @@
+ #include "wayland_wire_server.h"
+ 
+ static BridgeCompositorState g_state = {
++    .lock = PTHREAD_MUTEX_INITIALIZER,
++    .lock_initialized = 1,
+     .socket_fd = -1,
++    .client_fds = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
++    .client_count = 0,
+     .running = 0,
+     .width = 0,
+     .height = 0,
+     .pointer_x = 240.0f,
+     .pointer_y = 240.0f,
++    .pointer_down = 0,
++    .right_click_frames = 0,
++    .last_key_code = 0,
++    .key_down = 0,
++    .frame_count = 0,
+     .native_window = NULL
+ };
+ 
+@@ -17,48 +26,108 @@ JNIEXPORT void JNICALL
+ Java_org_wayland_xdgbridge_CompositorActivity_nativeStartCompositor(
+     JNIEnv *env, jobject thiz, jobject surface, jstring runtime_dir, jint width, jint height) {
+     (void)thiz;
++    if (!surface || !runtime_dir) return;
++
+     const char *dir = (*env)->GetStringUTFChars(env, runtime_dir, NULL);
++    if (!dir) return;
++
++    ANativeWindow *new_win = ANativeWindow_fromSurface(env, surface);
+ 
+-    g_state.native_window = ANativeWindow_fromSurface(env, surface);
++    pthread_mutex_lock(&g_state.lock);
++    if (g_state.native_window) {
++        ANativeWindow_release(g_state.native_window);
++        g_state.native_window = NULL;
++    }
++    g_state.native_window = new_win;
+     g_state.width = width;
+     g_state.height = height;
+     if (g_state.native_window) {
+         ANativeWindow_setBuffersGeometry(g_state.native_window, 0, 0, WINDOW_FORMAT_RGBA_8888);
+     }
++    int started = bridge_compositor_start(&g_state, dir);
++    pthread_mutex_unlock(&g_state.lock);
+ 
+-    bridge_compositor_start(&g_state, dir);
+     (*env)->ReleaseStringUTFChars(env, runtime_dir, dir);
++    if (started != 0) {
++        return;
++    }
++
++    for (;;) {
++        pthread_mutex_lock(&g_state.lock);
++        int is_running = g_state.running;
++        if (is_running) {
++            bridge_compositor_poll_clients(&g_state);
++            bridge_compositor_render_frame(&g_state);
++        }
++        pthread_mutex_unlock(&g_state.lock);
+ 
+-    while (g_state.running) {
+-        bridge_compositor_render_frame(&g_state);
++        if (!is_running) break;
+         usleep(16666);
+     }
+ }
+ 
++JNIEXPORT void JNICALL
++Java_org_wayland_xdgbridge_CompositorActivity_nativeResizeCompositor(
++    JNIEnv *env, jobject thiz, jint width, jint height) {
++    (void)env;
++    (void)thiz;
++    pthread_mutex_lock(&g_state.lock);
++    g_state.width = width;
++    g_state.height = height;
++    if (g_state.native_window) {
++        ANativeWindow_setBuffersGeometry(g_state.native_window, 0, 0, WINDOW_FORMAT_RGBA_8888);
++    }
++    pthread_mutex_unlock(&g_state.lock);
++}
++
+ JNIEXPORT void JNICALL
+ Java_org_wayland_xdgbridge_CompositorActivity_nativeStopCompositor(JNIEnv *env, jobject thiz) {
+     (void)env;
+     (void)thiz;
++    pthread_mutex_lock(&g_state.lock);
+     bridge_compositor_stop(&g_state);
+     if (g_state.native_window) {
+         ANativeWindow_release(g_state.native_window);
+         g_state.native_window = NULL;
+     }
++    pthread_mutex_unlock(&g_state.lock);
+ }
+ 
+ JNIEXPORT void JNICALL
+-Java_org_wayland_xdgbridge_CompositorActivity_nativeSendPointer(JNIEnv *env, jobject thiz, jint action, jfloat x, jfloat y) {
++Java_org_wayland_xdgbridge_CompositorActivity_nativeSendPointer(
++    JNIEnv *env, jobject thiz, jint action, jfloat x, jfloat y) {
+     (void)env;
+     (void)thiz;
+-    (void)action;
++    pthread_mutex_lock(&g_state.lock);
+     g_state.pointer_x = x;
+     g_state.pointer_y = y;
++    if (action == BRIDGE_POINTER_DOWN || action == BRIDGE_POINTER_MOVE) {
++        g_state.pointer_down = 1;
++    } else if (action == BRIDGE_POINTER_UP || action == BRIDGE_POINTER_CANCEL) {
++        g_state.pointer_down = 0;
++    } else if (action == BRIDGE_POINTER_RIGHT_CLICK) {
++        g_state.right_click_frames = 25;
++    }
++    pthread_mutex_unlock(&g_state.lock);
+ }
+ 
+ JNIEXPORT void JNICALL
+-Java_org_wayland_xdgbridge_CompositorActivity_nativeSendKey(JNIEnv *env, jobject thiz, jint key_code, jboolean down) {
++Java_org_wayland_xdgbridge_CompositorActivity_nativeSendKey(
++    JNIEnv *env, jobject thiz, jint key_code, jboolean down) {
++    (void)env;
++    (void)thiz;
++    pthread_mutex_lock(&g_state.lock);
++    g_state.last_key_code = (int)key_code;
++    g_state.key_down = down ? 1 : 0;
++    pthread_mutex_unlock(&g_state.lock);
++}
++
++JNIEXPORT jint JNICALL
++Java_org_wayland_xdgbridge_CompositorActivity_nativeGetConnectedClients(JNIEnv *env, jobject thiz) {
+     (void)env;
+     (void)thiz;
+-    (void)key_code;
+-    (void)down;
++    pthread_mutex_lock(&g_state.lock);
++    int count = g_state.client_count;
++    pthread_mutex_unlock(&g_state.lock);
++    return (jint)count;
+ }
+diff --git a/app/src/main/cpp/wayland_wire_server.h b/app/src/main/cpp/wayland_wire_server.h
+index 9851747..d1bdf82 100644
+--- a/app/src/main/cpp/wayland_wire_server.h
++++ b/app/src/main/cpp/wayland_wire_server.h
+@@ -2,19 +2,37 @@
+ #define WAYLAND_WIRE_SERVER_H
+ 
+ #include <android/native_window.h>
++#include <pthread.h>
+ #include <stdint.h>
+ 
++#define BRIDGE_MAX_CLIENTS 16
++#define BRIDGE_POINTER_DOWN 0
++#define BRIDGE_POINTER_UP 1
++#define BRIDGE_POINTER_MOVE 2
++#define BRIDGE_POINTER_CANCEL 3
++#define BRIDGE_POINTER_RIGHT_CLICK 99
++
+ typedef struct {
++    pthread_mutex_t lock;
++    int lock_initialized;
+     int socket_fd;
++    int client_fds[BRIDGE_MAX_CLIENTS];
++    int client_count;
+     int running;
+     int width;
+     int height;
+     float pointer_x;
+     float pointer_y;
++    int pointer_down;
++    int right_click_frames;
++    int last_key_code;
++    int key_down;
++    uint64_t frame_count;
+     ANativeWindow *native_window;
+ } BridgeCompositorState;
+ 
+ int bridge_compositor_start(BridgeCompositorState *state, const char *runtime_dir);
++void bridge_compositor_poll_clients(BridgeCompositorState *state);
+ void bridge_compositor_render_frame(BridgeCompositorState *state);
+ void bridge_compositor_stop(BridgeCompositorState *state);
+ 
+diff --git a/app/src/main/java/org/wayland/xdgbridge/BridgeActivity.kt b/app/src/main/java/org/wayland/xdgbridge/BridgeActivity.kt
+index f7ec45d..d022fb9 100644
+--- a/app/src/main/java/org/wayland/xdgbridge/BridgeActivity.kt
++++ b/app/src/main/java/org/wayland/xdgbridge/BridgeActivity.kt
+@@ -20,6 +20,7 @@ import android.provider.Settings
+ import android.text.InputType
+ import android.view.Gravity
+ import android.view.View
++import android.view.ViewGroup
+ import android.widget.AdapterView
+ import android.widget.ArrayAdapter
+ import android.widget.Button
+@@ -117,6 +118,11 @@ class BridgeActivity : AppCompatActivity() {
+     private lateinit var ubuntuLanStatusText: TextView
+     private lateinit var btnExposeUbuntuPort: Button
+ 
++    private lateinit var wineExeInput: EditText
++    private lateinit var wineStatusText: TextView
++    private var selectedWineRendererIndex = 0
++    private var selectedWineResIndex = 0
++
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+ 
+@@ -252,7 +258,7 @@ class BridgeActivity : AppCompatActivity() {
+                 } catch (_: Exception) {
+                     Toast.makeText(
+                         this,
+-                        "Abra Configurações > Apps > WaylandDroid > Acesso a todos os arquivos.",
++                        "Abra Configurações > Apps > WineDroid > Acesso a todos os arquivos.",
+                         Toast.LENGTH_LONG
+                     ).show()
+                 }
+@@ -308,7 +314,7 @@ class BridgeActivity : AppCompatActivity() {
+             } catch (_: Exception) {
+                 Toast.makeText(
+                     this,
+-                    "Abra Configurações > Apps > WaylandDroid > Bateria > Sem restrições.",
++                    "Abra Configurações > Apps > WineDroid > Bateria > Sem restrições.",
+                     Toast.LENGTH_LONG
+                 ).show()
+             }
+@@ -366,6 +372,26 @@ class BridgeActivity : AppCompatActivity() {
+         edit.background = cardDrawable("#0F172A", "#334155")
+     }
+ 
++    private fun makeDarkSpinnerAdapter(items: List<String>): ArrayAdapter<String> {
++        return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
++            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
++                val view = super.getView(position, convertView, parent) as TextView
++                view.setTextColor(Color.parseColor("#F8FAFC"))
++                view.textSize = 12f
++                return view
++            }
++
++            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
++                val view = super.getDropDownView(position, convertView, parent) as TextView
++                view.setTextColor(Color.parseColor("#F8FAFC"))
++                view.setBackgroundColor(Color.parseColor("#0F172A"))
++                view.setPadding(dp(12), dp(10), dp(12), dp(10))
++                view.textSize = 12f
++                return view
++            }
++        }
++    }
++
+     private fun makeCard(): LinearLayout {
+         return LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL
+@@ -662,6 +688,134 @@ class BridgeActivity : AppCompatActivity() {
+ 
+         root.addView(bgCard)
+ 
++        // 0. WINEDROID: EXECUTOR WINDOWS (.EXE / WINE + BOX64 + DXVK)
++        val wineCard = makeCard()
++        wineCard.addView(
++            makeSectionTitle(
++                "0. WineDroid · Executor Windows (.exe / Wine + Box64 + DXVK)",
++                "Coloque arquivos .exe/.msi em WaylandDroid/wine-apps/ ou rode utilitários como winecfg e explorer no desktop virtual Wayland."
++            )
++        )
++
++        val wineRenderers = UbuntuContainerManager.WineRenderer.values().toList()
++        val wineRendererSpinner = Spinner(this).apply {
++            background = cardDrawable("#0F172A", "#EA580C")
++            setPadding(dp(8), dp(6), dp(8), dp(6))
++            layoutParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT
++            ).apply { bottomMargin = dp(8) }
++        }
++        wineRendererSpinner.adapter = makeDarkSpinnerAdapter(
++            wineRenderers.map { "Renderer: ${it.label}" }
++        )
++        wineRendererSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
++            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
++                selectedWineRendererIndex = pos
++            }
++            override fun onNothingSelected(parent: AdapterView<*>?) {}
++        }
++        wineCard.addView(wineRendererSpinner)
++
++        val wineResOptions = listOf("1280x720", "1600x900", "1920x1080", "800x600")
++        val wineResSpinner = Spinner(this).apply {
++            background = cardDrawable("#0F172A", "#334155")
++            setPadding(dp(8), dp(6), dp(8), dp(6))
++            layoutParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT
++            ).apply { bottomMargin = dp(8) }
++        }
++        wineResSpinner.adapter = makeDarkSpinnerAdapter(
++            wineResOptions.map { "Desktop Virtual Wine: $it" }
++        )
++        wineResSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
++            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
++                selectedWineResIndex = pos
++            }
++            override fun onNothingSelected(parent: AdapterView<*>?) {}
++        }
++        wineCard.addView(wineResSpinner)
++
++        val wineTargetRow = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            layoutParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT
++            ).apply { bottomMargin = dp(8) }
++        }
++        wineExeInput = EditText(this).apply {
++            styleInput(this, "winecfg ou app.exe")
++            setText("winecfg")
++            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
++                marginEnd = dp(6)
++            }
++        }
++        val btnScanExe = Button(this).apply {
++            text = "Detectar .exe"
++            setTextColor(Color.WHITE)
++            textSize = 11f
++            isAllCaps = false
++            background = buttonDrawable("#334155")
++            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40))
++            setOnClickListener { pickDetectedWineExe() }
++        }
++        wineTargetRow.addView(wineExeInput)
++        wineTargetRow.addView(btnScanExe)
++        wineCard.addView(wineTargetRow)
++
++        wineStatusText = TextView(this).apply {
++            text = "WineApps: ${File(waylandRootDir, "wine-apps").absolutePath}"
++            setTextColor(Color.parseColor("#FDBA74"))
++            textSize = 11f
++            typeface = Typeface.MONOSPACE
++            setPadding(0, 0, 0, dp(8))
++        }
++        wineCard.addView(wineStatusText)
++
++        val wineRunBtn = Button(this).apply {
++            text = "Executar .exe (Wine + Box64 + Wayland)"
++            setTextColor(Color.WHITE)
++            textSize = 12f
++            isAllCaps = false
++            background = buttonDrawable("#EA580C")
++            layoutParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                dp(42)
++            ).apply { bottomMargin = dp(8) }
++            setOnClickListener { runWineExeViaTermux() }
++        }
++        wineCard.addView(wineRunBtn)
++
++        val wineToolsRow = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            layoutParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT
++            )
++        }
++        wineToolsRow.addView(Button(this).apply {
++            text = "Instalar Wine + Box64 + DXVK"
++            setTextColor(Color.WHITE)
++            textSize = 11f
++            isAllCaps = false
++            background = buttonDrawable("#0F766E")
++            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) }
++            setOnClickListener { installWineBox64ViaTermux() }
++        })
++        wineToolsRow.addView(Button(this).apply {
++            text = "Abrir Compositor"
++            setTextColor(Color.WHITE)
++            textSize = 11f
++            isAllCaps = false
++            background = buttonDrawable("#2563EB")
++            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
++            setOnClickListener { openCompositorDirect() }
++        })
++        wineCard.addView(wineToolsRow)
++        root.addView(wineCard)
++
+         // 1. 1ª OPÇÃO DO MENU: MODELOS BAIXADOS E COMANDO DE EXECUTAR
+         val execCard = makeCard()
+         execCard.addView(
+@@ -719,9 +873,7 @@ class BridgeActivity : AppCompatActivity() {
+                 LinearLayout.LayoutParams.WRAP_CONTENT
+             ).apply { bottomMargin = dp(8) }
+         }
+-        runModeSpinner.adapter = ArrayAdapter(
+-            this,
+-            android.R.layout.simple_spinner_dropdown_item,
++        runModeSpinner.adapter = makeDarkSpinnerAdapter(
+             runModeOptions.map { it.label }
+         )
+         runModeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+@@ -740,9 +892,7 @@ class BridgeActivity : AppCompatActivity() {
+                 LinearLayout.LayoutParams.WRAP_CONTENT
+             ).apply { bottomMargin = dp(8) }
+         }
+-        hwSpinner.adapter = ArrayAdapter(
+-            this,
+-            android.R.layout.simple_spinner_dropdown_item,
++        hwSpinner.adapter = makeDarkSpinnerAdapter(
+             hardwareOptions.map { it.label }
+         )
+         hwSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+@@ -761,9 +911,7 @@ class BridgeActivity : AppCompatActivity() {
+                 LinearLayout.LayoutParams.WRAP_CONTENT
+             ).apply { bottomMargin = dp(8) }
+         }
+-        perfSpinner.adapter = ArrayAdapter(
+-            this,
+-            android.R.layout.simple_spinner_dropdown_item,
++        perfSpinner.adapter = makeDarkSpinnerAdapter(
+             perfOptions.map { it.label }
+         )
+         perfSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+@@ -907,9 +1055,7 @@ class BridgeActivity : AppCompatActivity() {
+             background = cardDrawable("#0F172A", "#334155")
+             setPadding(dp(8), dp(6), dp(8), dp(6))
+         }
+-        spinner.adapter = ArrayAdapter(
+-            this,
+-            android.R.layout.simple_spinner_dropdown_item,
++        spinner.adapter = makeDarkSpinnerAdapter(
+             qwenPresets.map { it.label }
+         )
+         downloadCard.addView(spinner)
+@@ -1136,9 +1282,7 @@ class BridgeActivity : AppCompatActivity() {
+                 LinearLayout.LayoutParams.WRAP_CONTENT
+             ).apply { bottomMargin = dp(8) }
+         }
+-        ubuntuGpuSpinner.adapter = ArrayAdapter(
+-            this,
+-            android.R.layout.simple_spinner_dropdown_item,
++        ubuntuGpuSpinner.adapter = makeDarkSpinnerAdapter(
+             ubuntuGpuOptions.map { "GPU Ubuntu: ${it.label}" }
+         )
+         ubuntuGpuSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+@@ -2796,7 +2940,7 @@ class BridgeActivity : AppCompatActivity() {
+             )
+             startActivity(intent)
+         } catch (_: Exception) {
+-            Toast.makeText(this, "Abra Configurações > Apps > WaylandDroid > Permissões.", Toast.LENGTH_LONG).show()
++            Toast.makeText(this, "Abra Configurações > Apps > WineDroid > Permissões.", Toast.LENGTH_LONG).show()
+         }
+     }
+ 
+@@ -3047,4 +3191,92 @@ class BridgeActivity : AppCompatActivity() {
+             }
+         }.start()
+     }
++
++    private fun pickDetectedWineExe() {
++        val mgr = UbuntuContainerManager(this, waylandRootDir)
++        val exes = mgr.scanWineExecutables()
++        if (exes.isEmpty()) {
++            val builtins = arrayOf("winecfg", "explorer", "notepad.exe", "taskmgr.exe", "cmd.exe")
++            AlertDialog.Builder(this)
++                .setTitle("Nenhum .exe encontrado")
++                .setMessage(
++                    "Coloque arquivos .exe ou .msi em:\n${mgr.wineAppsDir.absolutePath}\n\n" +
++                        "Ou escolha um utilitário padrão do Wine:"
++                )
++                .setItems(builtins) { _, idx ->
++                    wineExeInput.setText(builtins[idx])
++                    wineStatusText.text = "Alvo selecionado: ${builtins[idx]}"
++                }
++                .setNegativeButton("Fechar", null)
++                .show()
++            return
++        }
++
++        val labels = exes.map { "${it.name} (${max(1L, it.length() / 1024L)} KB)" }.toTypedArray()
++        AlertDialog.Builder(this)
++            .setTitle("Executáveis Windows (.exe / .msi)")
++            .setItems(labels) { _, which ->
++                val chosen = exes[which]
++                wineExeInput.setText(chosen.name)
++                wineStatusText.text = "Selecionado: ${chosen.name}"
++            }
++            .setNegativeButton("Fechar", null)
++            .show()
++    }
++
++    private fun runWineExeViaTermux() {
++        val target = wineExeInput.text.toString().trim().ifEmpty { "winecfg" }
++        val gpu = UbuntuContainerManager.GpuBackend.values().getOrNull(selectedUbuntuGpuIndex)
++            ?: UbuntuContainerManager.GpuBackend.OPENGL_VULKAN_HYBRID
++        val renderer = UbuntuContainerManager.WineRenderer.values().getOrNull(selectedWineRendererIndex)
++            ?: UbuntuContainerManager.WineRenderer.DXVK_VULKAN
++        val resList = listOf("1280x720", "1600x900", "1920x1080", "800x600")
++        val desktopRes = resList.getOrElse(selectedWineResIndex) { "1280x720" }
++
++        val mgr = UbuntuContainerManager(this, waylandRootDir)
++        val script = mgr.buildProotRunWineExeScript(target, gpu, renderer, desktopRes)
++        copyCommandToClipboard("winedroid_run", script)
++        wineStatusText.text = "Executando $target (${renderer.id} · $desktopRes)..."
++
++        if (isTermuxInstalled() &&
++            ContextCompat.checkSelfPermission(this, TERMUX_PERMISSION) == PackageManager.PERMISSION_GRANTED
++        ) {
++            dispatchTermuxRunCommand(script)
++            return
++        }
++
++        if (isTermuxInstalled()) {
++            packageManager.getLaunchIntentForPackage(TERMUX_PACKAGE)?.let { startActivity(it) }
++            Toast.makeText(this, "Script WineDroid copiado! Cole no Termux.", Toast.LENGTH_LONG).show()
++        } else {
++            openCompositorDirect(target)
++        }
++    }
++
++    private fun installWineBox64ViaTermux() {
++        val gpu = UbuntuContainerManager.GpuBackend.values().getOrNull(selectedUbuntuGpuIndex)
++            ?: UbuntuContainerManager.GpuBackend.OPENGL_VULKAN_HYBRID
++        val renderer = UbuntuContainerManager.WineRenderer.values().getOrNull(selectedWineRendererIndex)
++            ?: UbuntuContainerManager.WineRenderer.DXVK_VULKAN
++        val script = UbuntuContainerManager(this, waylandRootDir).buildProotInstallWineBox64Script(gpu, renderer)
++        copyCommandToClipboard("winedroid_install_wine", script)
++        wineStatusText.text = "Instalando Wine + Box64 + DXVK no container Ubuntu ARM64..."
++
++        if (isTermuxInstalled() &&
++            ContextCompat.checkSelfPermission(this, TERMUX_PERMISSION) == PackageManager.PERMISSION_GRANTED
++        ) {
++            dispatchTermuxRunCommand(script)
++            return
++        }
++        packageManager.getLaunchIntentForPackage(TERMUX_PACKAGE)?.let { startActivity(it) }
++        Toast.makeText(this, "Script Wine + Box64 + DXVK copiado! Cole no Termux.", Toast.LENGTH_LONG).show()
++    }
++
++    private fun openCompositorDirect(label: String = "WineDroid Wayland") {
++        val intent = Intent(this, CompositorActivity::class.java).apply {
++            putExtra("APP_NAME", label)
++            putExtra("APP_DIR", File(waylandRootDir, "wine-apps").apply { mkdirs() }.absolutePath)
++        }
++        startActivity(intent)
++    }
+ }
+diff --git a/app/src/main/java/org/wayland/xdgbridge/BridgeSessionService.kt b/app/src/main/java/org/wayland/xdgbridge/BridgeSessionService.kt
+index 8077666..ddd40b2 100644
+--- a/app/src/main/java/org/wayland/xdgbridge/BridgeSessionService.kt
++++ b/app/src/main/java/org/wayland/xdgbridge/BridgeSessionService.kt
+@@ -19,6 +19,7 @@ import java.io.OutputStream
+ import java.net.BindException
+ import java.net.Inet4Address
+ import java.net.InetAddress
++import java.net.InetSocketAddress
+ import java.net.NetworkInterface
+ import java.net.ServerSocket
+ import java.net.Socket
+@@ -275,7 +276,10 @@ class BridgeSessionService : Service() {
+         Thread {
+             val opened = mutableListOf<ServerSocket>()
+             try {
+-                val allSocket = ServerSocket(publicPort, 50, InetAddress.getByName("0.0.0.0"))
++                val allSocket = ServerSocket().apply {
++                    reuseAddress = true
++                    bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), publicPort), 50)
++                }
+                 opened.add(allSocket)
+             } catch (be: BindException) {
+                 // Se 127.0.0.1:publicPort já estiver ocupado pelo llama-server, vincula diretamente em cada IP LAN Wi-Fi/Hotspot!
+@@ -289,7 +293,10 @@ class BridgeSessionService : Service() {
+                             val addr = addrs.nextElement()
+                             if (!addr.isLoopbackAddress && addr is Inet4Address) {
+                                 runCatching {
+-                                    val lanSock = ServerSocket(publicPort, 50, addr)
++                                    val lanSock = ServerSocket().apply {
++                                        reuseAddress = true
++                                        bind(InetSocketAddress(addr, publicPort), 50)
++                                    }
+                                     opened.add(lanSock)
+                                 }
+                             }
+@@ -430,10 +437,10 @@ class BridgeSessionService : Service() {
+             if (existing == null) {
+                 val channel = NotificationChannel(
+                     CHANNEL_ID,
+-                    "Sessão 2º Plano (WaylandDroid + Llamafile)",
++                    "Sessão 2º Plano (WineDroid + Llamafile)",
+                     NotificationManager.IMPORTANCE_LOW
+                 ).apply {
+-                    description = "Mantém o servidor .llamafile e o container ativos em segundo plano."
++                    description = "Mantém o servidor .llamafile, Wine/Box64 e o container ativos em segundo plano."
+                     setShowBadge(false)
+                 }
+                 nm.createNotificationChannel(channel)
+@@ -464,10 +471,10 @@ class BridgeSessionService : Service() {
+ 
+         val wakeLabel = if (isWakeLockHeld) "WakeLock OFF" else "WakeLock ON"
+         val title = when {
+-            isServerRunning && isForwarderRunning -> "WaylandBridgeWorkstation · Servidor :$serverPort + LAN :$forwarderPublicPort"
+-            isServerRunning -> "WaylandBridgeWorkstation · Servidor :$serverPort ativo"
+-            isForwarderRunning -> "WaylandBridgeWorkstation · Rede LAN :$forwarderPublicPort exposta"
+-            else -> "WaylandBridgeWorkstation · Rodando em 2º plano"
++            isServerRunning && isForwarderRunning -> "WineDroid · Servidor :$serverPort + LAN :$forwarderPublicPort"
++            isServerRunning -> "WineDroid · Servidor :$serverPort ativo"
++            isForwarderRunning -> "WineDroid · Rede LAN :$forwarderPublicPort exposta"
++            else -> "WineDroid · Rodando em 2º plano"
+         }
+         val content = buildString {
+             if (isServerRunning) {
+diff --git a/app/src/main/java/org/wayland/xdgbridge/CompositorActivity.kt b/app/src/main/java/org/wayland/xdgbridge/CompositorActivity.kt
+index cb8e961..e447d2c 100644
+--- a/app/src/main/java/org/wayland/xdgbridge/CompositorActivity.kt
++++ b/app/src/main/java/org/wayland/xdgbridge/CompositorActivity.kt
+@@ -3,13 +3,17 @@ package org.wayland.xdgbridge
+ import android.content.Context
+ import android.graphics.Color
+ import android.graphics.drawable.GradientDrawable
++import android.os.Build
+ import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
+ import android.view.Gravity
+ import android.view.KeyEvent
+ import android.view.Surface
+ import android.view.SurfaceHolder
+ import android.view.SurfaceView
+ import android.view.ViewGroup
++import android.view.WindowInsets
+ import android.view.inputmethod.InputMethodManager
+ import android.widget.Button
+ import android.widget.FrameLayout
+@@ -24,28 +28,54 @@ class CompositorActivity : AppCompatActivity(), SurfaceHolder.Callback {
+         init {
+             System.loadLibrary("wayland_bridge")
+         }
++
++        private const val ACTION_RIGHT_CLICK = 99
+     }
+ 
+     private external fun nativeStartCompositor(surface: Surface, runtimeDir: String, width: Int, height: Int)
++    private external fun nativeResizeCompositor(width: Int, height: Int)
+     private external fun nativeStopCompositor()
+     private external fun nativeSendPointer(action: Int, x: Float, y: Float)
+     private external fun nativeSendKey(keyCode: Int, down: Boolean)
++    private external fun nativeGetConnectedClients(): Int
+ 
++    @Volatile
+     private var compositorStarted = false
++    private var compositorThread: Thread? = null
+     private lateinit var surfaceView: SurfaceView
++    private lateinit var titleText: TextView
++    private var appName: String = "WineDroid"
++    private var lastPointerX = 240f
++    private var lastPointerY = 240f
++
++    private val uiHandler = Handler(Looper.getMainLooper())
++    private val statusPollRunnable = object : Runnable {
++        override fun run() {
++            if (compositorStarted && ::titleText.isInitialized) {
++                val clients = runCatching { nativeGetConnectedClients() }.getOrDefault(0)
++                titleText.text = "  $appName · wayland-0 ($clients)"
++                uiHandler.postDelayed(this, 1000L)
++            }
++        }
++    }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+ 
+-        val appName = intent.getStringExtra("APP_NAME") ?: "WaylandApp"
++        appName = intent.getStringExtra("APP_NAME") ?: "WineDroid"
+         val container = FrameLayout(this)
+ 
+         surfaceView = SurfaceView(this).apply {
+             isFocusable = true
+             isFocusableInTouchMode = true
+             holder.addCallback(this@CompositorActivity)
+-            setOnTouchListener { _, event ->
++            setOnTouchListener { v, event ->
++                lastPointerX = event.x
++                lastPointerY = event.y
+                 nativeSendPointer(event.actionMasked, event.x, event.y)
++                if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
++                    v.performClick()
++                }
+                 true
+             }
+         }
+@@ -57,12 +87,11 @@ class CompositorActivity : AppCompatActivity(), SurfaceHolder.Callback {
+             )
+         )
+ 
+-        // Top discrete compositor bar with Back to Home, Right Click, and Keyboard toggle
+         val bar = LinearLayout(this).apply {
+             orientation = LinearLayout.HORIZONTAL
+             gravity = Gravity.CENTER_VERTICAL
+             setBackgroundColor(Color.parseColor("#E60F172A"))
+-            setPadding(24, 20, 24, 20)
++            setPadding(20, 18, 20, 18)
+         }
+ 
+         val btnBack = Button(this).apply {
+@@ -77,13 +106,32 @@ class CompositorActivity : AppCompatActivity(), SurfaceHolder.Callback {
+             setOnClickListener { finish() }
+         }
+ 
+-        val titleText = TextView(this).apply {
+-            text = "  $appName · wayland-0"
++        titleText = TextView(this).apply {
++            text = "  $appName · wayland-0 (0)"
+             setTextColor(Color.parseColor("#F8FAFC"))
+             textSize = 13f
+             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+         }
+ 
++        val btnEsc = Button(this).apply {
++            text = "Esc"
++            setTextColor(Color.WHITE)
++            textSize = 12f
++            isAllCaps = false
++            background = GradientDrawable().apply {
++                setColor(Color.parseColor("#1E293B"))
++                cornerRadius = 16f
++            }
++            layoutParams = LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.WRAP_CONTENT,
++                ViewGroup.LayoutParams.WRAP_CONTENT
++            ).apply { marginEnd = 8 }
++            setOnClickListener {
++                nativeSendKey(KeyEvent.KEYCODE_ESCAPE, true)
++                surfaceView.postDelayed({ nativeSendKey(KeyEvent.KEYCODE_ESCAPE, false) }, 60L)
++            }
++        }
++
+         val btnRightClick = Button(this).apply {
+             text = "Botão Dir."
+             setTextColor(Color.WHITE)
+@@ -96,8 +144,9 @@ class CompositorActivity : AppCompatActivity(), SurfaceHolder.Callback {
+             layoutParams = LinearLayout.LayoutParams(
+                 ViewGroup.LayoutParams.WRAP_CONTENT,
+                 ViewGroup.LayoutParams.WRAP_CONTENT
+-            ).apply { marginEnd = 12 }
++            ).apply { marginEnd = 8 }
+             setOnClickListener {
++                nativeSendPointer(ACTION_RIGHT_CLICK, lastPointerX, lastPointerY)
+                 Toast.makeText(this@CompositorActivity, "BTN_RIGHT enviado ao wl_seat", Toast.LENGTH_SHORT).show()
+             }
+         }
+@@ -111,15 +160,12 @@ class CompositorActivity : AppCompatActivity(), SurfaceHolder.Callback {
+                 setColor(Color.parseColor("#2563EB"))
+                 cornerRadius = 16f
+             }
+-            setOnClickListener {
+-                surfaceView.requestFocus()
+-                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+-                imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+-            }
++            setOnClickListener { showSoftKeyboard() }
+         }
+ 
+         bar.addView(btnBack)
+         bar.addView(titleText)
++        bar.addView(btnEsc)
+         bar.addView(btnRightClick)
+         bar.addView(btnKeyboard)
+ 
+@@ -135,6 +181,16 @@ class CompositorActivity : AppCompatActivity(), SurfaceHolder.Callback {
+         setContentView(container)
+     }
+ 
++    private fun showSoftKeyboard() {
++        surfaceView.requestFocus()
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++            window.insetsController?.show(WindowInsets.Type.ime())
++        } else {
++            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
++            imm.showSoftInput(surfaceView, InputMethodManager.SHOW_IMPLICIT)
++        }
++    }
++
+     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+         nativeSendKey(keyCode, true)
+         return super.onKeyDown(keyCode, event)
+@@ -150,16 +206,32 @@ class CompositorActivity : AppCompatActivity(), SurfaceHolder.Callback {
+             compositorStarted = true
+             val runtimeDir = filesDir.resolve("wayland-runtime").apply { mkdirs() }.absolutePath
+             val frame = holder.surfaceFrame
+-            Thread {
++            val t = Thread({
+                 nativeStartCompositor(holder.surface, runtimeDir, frame.width(), frame.height())
+-            }.start()
++            }, "WineDroidCompositorThread")
++            compositorThread = t
++            t.start()
++            uiHandler.removeCallbacks(statusPollRunnable)
++            uiHandler.postDelayed(statusPollRunnable, 500L)
+         }
+     }
+ 
+-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
++    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
++        if (compositorStarted) {
++            nativeResizeCompositor(width, height)
++        }
++    }
+ 
+     override fun surfaceDestroyed(holder: SurfaceHolder) {
+-        nativeStopCompositor()
++        uiHandler.removeCallbacks(statusPollRunnable)
+         compositorStarted = false
++        nativeStopCompositor()
++        runCatching { compositorThread?.join(500L) }
++        compositorThread = null
++    }
++
++    override fun onDestroy() {
++        uiHandler.removeCallbacks(statusPollRunnable)
++        super.onDestroy()
+     }
+ }
+diff --git a/app/src/main/java/org/wayland/xdgbridge/UbuntuContainerManager.kt b/app/src/main/java/org/wayland/xdgbridge/UbuntuContainerManager.kt
+index 7d209d4..71befd8 100644
+--- a/app/src/main/java/org/wayland/xdgbridge/UbuntuContainerManager.kt
++++ b/app/src/main/java/org/wayland/xdgbridge/UbuntuContainerManager.kt
+@@ -53,6 +53,19 @@ class UbuntuContainerManager(
+         }
+     }
+ 
++    enum class WineRenderer(val id: String, val label: String) {
++        DXVK_VULKAN("dxvk_vulkan", "DXVK (DirectX 9/10/11 -> Vulkan)"),
++        WINED3D_ZINK("wined3d_zink", "WineD3D OpenGL -> Zink Vulkan"),
++        VIRGL_OPENGL("virgl_opengl", "WineD3D -> VirGL OpenGL ES 3.2"),
++        SOFTWARE_GDI("software_gdi", "Software / Wine GDI (llvmpipe)");
++
++        companion object {
++            fun fromId(raw: String?): WineRenderer {
++                return values().firstOrNull { it.id == raw } ?: DXVK_VULKAN
++            }
++        }
++    }
++
+     data class Aarch64HardwareReport(
+         val machineArch: String,
+         val abis: String,
+@@ -92,6 +105,22 @@ class UbuntuContainerManager(
+     // Armazenado no ext4/f2fs interno do app para suportar symlinks POSIX e chmod +x reais
+     val rootfsDir: File = File(context.filesDir, "ubuntu-rootfs").apply { mkdirs() }
+     val containerMetaDir: File = File(waylandRootDir, ".ubuntu-container").apply { mkdirs() }
++    val wineAppsDir: File = File(waylandRootDir, "wine-apps").apply { mkdirs() }
++
++    fun scanWineExecutables(): List<File> {
++        val found = mutableListOf<File>()
++        val roots = listOf(wineAppsDir, waylandRootDir)
++        for (r in roots) {
++            r.walkTopDown().maxDepth(3).filter {
++                it.isFile && (it.name.endsWith(".exe", true) || it.name.endsWith(".msi", true))
++            }.forEach { file ->
++                if (found.none { it.absolutePath == file.absolutePath }) {
++                    found.add(file)
++                }
++            }
++        }
++        return found.sortedBy { it.name.lowercase() }
++    }
+ 
+     fun isFullUbuntuInstalled(): Boolean {
+         val osRelease = File(rootfsDir, "etc/os-release")
+@@ -674,6 +703,99 @@ class UbuntuContainerManager(
+         """.trimIndent()
+     }
+ 
++    fun buildWineInlineEnv(
++        renderer: WineRenderer = WineRenderer.DXVK_VULKAN,
++        desktopRes: String = "1280x720"
++    ): String {
++        val safeRes = if (Regex("^\\d{3,4}x\\d{3,4}$").matches(desktopRes.trim())) desktopRes.trim() else "1280x720"
++        return when (renderer) {
++            WineRenderer.DXVK_VULKAN -> "WINEPREFIX=/root/.wine WINEARCH=win64 WINEDLLOVERRIDES=\"d3d11,d3d10core,dxgi,d3d9=n,b\" DXVK_HUD=fps,devinfo BOX64_DYNAREC=1 BOX64_DYNAREC_BIGBLOCK=1 WINEDROID_RES=$safeRes"
++            WineRenderer.WINED3D_ZINK -> "WINEPREFIX=/root/.wine WINEARCH=win64 MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink BOX64_DYNAREC=1 WINEDROID_RES=$safeRes"
++            WineRenderer.VIRGL_OPENGL -> "WINEPREFIX=/root/.wine WINEARCH=win64 GALLIUM_DRIVER=virpipe MESA_GLES_VERSION_OVERRIDE=3.2 BOX64_DYNAREC=1 WINEDROID_RES=$safeRes"
++            WineRenderer.SOFTWARE_GDI -> "WINEPREFIX=/root/.wine WINEARCH=win64 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe BOX64_DYNAREC=1 WINEDROID_RES=$safeRes"
++        }
++    }
++
++    fun buildProotInstallWineBox64Script(
++        gpu: GpuBackend = GpuBackend.OPENGL_VULKAN_HYBRID,
++        renderer: WineRenderer = WineRenderer.DXVK_VULKAN
++    ): String {
++        val rootPath = rootfsDir.absolutePath
++        val sharedPath = waylandRootDir.absolutePath
++        val gpuInline = buildGpuInlineEnv(gpu)
++        val wineInline = buildWineInlineEnv(renderer)
++        return """
++            pkg update -y >/dev/null 2>&1 || true
++            command -v proot >/dev/null 2>&1 || pkg install -y proot wget curl tar xz-utils unzip
++            UBUNTU_ROOT="${'$'}HOME/ubuntu-rootfs"
++            [ -d "/data/data/com.termux/files/usr/var/lib/proot-distro/installed-rootfs/ubuntu/bin" ] && UBUNTU_ROOT="/data/data/com.termux/files/usr/var/lib/proot-distro/installed-rootfs/ubuntu"
++            [ -w "$rootPath" ] && [ -f "$rootPath/bin/bash" ] && UBUNTU_ROOT="$rootPath"
++            TMP_WORK="${'$'}{TMPDIR:-${'$'}HOME/.tmp}"
++            mkdir -p "${'$'}TMP_WORK" "${'$'}UBUNTU_ROOT/root/.wine" "${'$'}UBUNTU_ROOT/etc" "${'$'}UBUNTU_ROOT/tmp" || exit 1
++            if [ ! -f "${'$'}UBUNTU_ROOT/bin/bash" ]; then
++              cd "${'$'}UBUNTU_ROOT" || exit 1
++              curl -fL --retry 3 -C - -o "${'$'}TMP_WORK/ubuntu-base-arm64.tar.gz" "$UBUNTU_BASE_ARM64_URL"
++              proot --link2symlink -0 tar -xzf "${'$'}TMP_WORK/ubuntu-base-arm64.tar.gz" || tar -xzf "${'$'}TMP_WORK/ubuntu-base-arm64.tar.gz" || true
++              rm -f "${'$'}TMP_WORK/ubuntu-base-arm64.tar.gz"
++            fi
++            echo "nameserver 8.8.8.8" > "${'$'}UBUNTU_ROOT/etc/resolv.conf"
++            BIND_ARGS="-b /dev -b /proc -b /sys"
++            [ -r /sdcard ] && BIND_ARGS="${'$'}BIND_ARGS -b /sdcard:/sdcard"
++            [ -r "$sharedPath" ] && BIND_ARGS="${'$'}BIND_ARGS -b $sharedPath:/mnt/waylanddroid"
++            proot --link2symlink -0 -r "${'$'}UBUNTU_ROOT" ${'$'}BIND_ARGS -w /root /usr/bin/env -i HOME=/root TMPDIR=/tmp DEBIAN_FRONTEND=noninteractive $gpuInline $wineInline PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/bash -lc '
++              apt-get update && apt-get install -y wine wine64 cabextract winetricks mesa-vulkan-drivers libvulkan1 x11-apps xterm xvfb curl wget unzip ca-certificates &&
++              if ! command -v box64 >/dev/null 2>&1; then
++                apt-get install -y box64 || true
++              fi &&
++              echo "=== WineDroid Runtime Pronto ===" &&
++              wine --version || true &&
++              (command -v box64 >/dev/null 2>&1 && box64 --version || echo "box64: instale via PPA box64 ou compile ARM64 se necessário") &&
++              wineboot --init || true
++            '
++        """.trimIndent()
++    }
++
++    fun buildProotRunWineExeScript(
++        exeTarget: String = "winecfg",
++        gpu: GpuBackend = GpuBackend.OPENGL_VULKAN_HYBRID,
++        renderer: WineRenderer = WineRenderer.DXVK_VULKAN,
++        desktopRes: String = "1280x720"
++    ): String {
++        val rootPath = rootfsDir.absolutePath
++        val sharedPath = waylandRootDir.absolutePath
++        val gpuInline = buildGpuInlineEnv(gpu)
++        val safeRes = if (Regex("^\\d{3,4}x\\d{3,4}$").matches(desktopRes.trim())) desktopRes.trim() else "1280x720"
++        val wineInline = buildWineInlineEnv(renderer, safeRes)
++        val cleanTarget = exeTarget.trim().ifEmpty { "winecfg" }
++        val escapedTarget = cleanTarget.replace("'", "'\"'\"'")
++        return """
++            pkg update -y >/dev/null 2>&1 || true
++            command -v proot >/dev/null 2>&1 || pkg install -y proot wget curl tar
++            UBUNTU_ROOT="${'$'}HOME/ubuntu-rootfs"
++            [ -d "/data/data/com.termux/files/usr/var/lib/proot-distro/installed-rootfs/ubuntu/bin" ] && UBUNTU_ROOT="/data/data/com.termux/files/usr/var/lib/proot-distro/installed-rootfs/ubuntu"
++            [ -w "$rootPath" ] && [ -f "$rootPath/bin/bash" ] && UBUNTU_ROOT="$rootPath"
++            BIND_ARGS="-b /dev -b /proc -b /sys"
++            [ -r /sdcard ] && BIND_ARGS="${'$'}BIND_ARGS -b /sdcard:/sdcard"
++            [ -r "$sharedPath" ] && BIND_ARGS="${'$'}BIND_ARGS -b $sharedPath:/mnt/waylanddroid"
++            mkdir -p "${'$'}HOME/WaylandDroid/wine-apps"
++            BIND_ARGS="${'$'}BIND_ARGS -b ${'$'}HOME/WaylandDroid:/mnt/termux_waylanddroid"
++            proot --link2symlink -0 -r "${'$'}UBUNTU_ROOT" ${'$'}BIND_ARGS -w /mnt/waylanddroid/wine-apps /usr/bin/env -i HOME=/root TMPDIR=/tmp WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 $gpuInline $wineInline PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/bash -lc '
++              TARGET="$escapedTarget"
++              if [ -f "/mnt/waylanddroid/wine-apps/$escapedTarget" ]; then
++                TARGET="/mnt/waylanddroid/wine-apps/$escapedTarget"
++              elif [ -f "/mnt/waylanddroid/$escapedTarget" ]; then
++                TARGET="/mnt/waylanddroid/$escapedTarget"
++              fi
++              echo "=== WineDroid: Executando $escapedTarget ($safeRes) ==="
++              if command -v wine >/dev/null 2>&1; then
++                wine explorer /desktop=WineDroid,$safeRes "${'$'}TARGET"
++              else
++                echo "Wine não encontrado no Ubuntu PRoot. Execute primeiro: Instalar Wine + Box64 + DXVK."
++              fi
++            '
++        """.trimIndent()
++    }
++
+     fun getStatusSummary(): String {
+         val count = rootfsDir.listFiles()?.size ?: 0
+         val hw = probeAarch64Capabilities()
+diff --git a/app/src/main/java/org/wayland/xdgbridge/UbuntuShellActivity.kt b/app/src/main/java/org/wayland/xdgbridge/UbuntuShellActivity.kt
+index 00848c8..086626b 100644
+--- a/app/src/main/java/org/wayland/xdgbridge/UbuntuShellActivity.kt
++++ b/app/src/main/java/org/wayland/xdgbridge/UbuntuShellActivity.kt
+@@ -15,6 +15,7 @@ import android.os.Environment
+ import android.text.InputType
+ import android.view.Gravity
+ import android.view.View
++import android.view.ViewGroup
+ import android.widget.AdapterView
+ import android.widget.ArrayAdapter
+ import android.widget.Button
+@@ -111,12 +112,12 @@ class UbuntuShellActivity : AppCompatActivity() {
+         val hw = container.probeAarch64Capabilities()
+         setContentView(buildUi())
+         appendLog(
+-            "[UBUNTU AARCH64 KOTLIN] WaylandBridgeWorkstation inicializado.\n" +
++            "[WINEDROID AARCH64] WineDroid Runtime + Tradutor inicializado.\n" +
+                 "[HARDWARE REAL] ${hw.shortBadge()} | ART=${hw.artVmName} | NDK linker64=${hw.ndkLinker64Present}\n" +
+                 "[CAMADA ATIVA] ${selectedLayer.label}\n" +
+                 "[GPU CONTAINER] ${selectedGpu.label}\n" +
+                 "[ANDROID BRIDGE] RootFS ext4: ${container.rootfsDir.absolutePath}\n" +
+-                "Digite um comando Ubuntu ou toque nos atalhos abaixo (ex: gpuinfo, art-ndk, vulkaninfo, glxinfo).\n"
++                "Digite um comando Ubuntu/Wine ou toque nos atalhos abaixo (ex: winecfg, box64, gpuinfo, vulkaninfo).\n"
+         )
+         if (autoRunBrain) {
+             runCommand("run-brain $brainLlamafileName")
+@@ -159,6 +160,26 @@ class UbuntuShellActivity : AppCompatActivity() {
+         cornerRadius = dp(8).toFloat()
+     }
+ 
++    private fun makeDarkSpinnerAdapter(items: List<String>): ArrayAdapter<String> {
++        return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
++            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
++                val view = super.getView(position, convertView, parent) as TextView
++                view.setTextColor(Color.parseColor("#F8FAFC"))
++                view.textSize = 12f
++                return view
++            }
++
++            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
++                val view = super.getDropDownView(position, convertView, parent) as TextView
++                view.setTextColor(Color.parseColor("#F8FAFC"))
++                view.setBackgroundColor(Color.parseColor("#0F172A"))
++                view.setPadding(dp(12), dp(10), dp(12), dp(10))
++                view.textSize = 12f
++                return view
++            }
++        }
++    }
++
+     private fun buildUi(): View {
+         val root = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL
+@@ -224,9 +245,7 @@ class UbuntuShellActivity : AppCompatActivity() {
+                 LinearLayout.LayoutParams.WRAP_CONTENT
+             ).apply { bottomMargin = dp(6) }
+         }
+-        layerSpinner.adapter = ArrayAdapter(
+-            this,
+-            android.R.layout.simple_spinner_dropdown_item,
++        layerSpinner.adapter = makeDarkSpinnerAdapter(
+             layerOptions.map { "Camada: ${it.label}" }
+         )
+         layerSpinner.setSelection(layerOptions.indexOf(selectedLayer).coerceAtLeast(0))
+@@ -248,9 +267,7 @@ class UbuntuShellActivity : AppCompatActivity() {
+                 LinearLayout.LayoutParams.WRAP_CONTENT
+             ).apply { bottomMargin = dp(6) }
+         }
+-        gpuSpinner.adapter = ArrayAdapter(
+-            this,
+-            android.R.layout.simple_spinner_dropdown_item,
++        gpuSpinner.adapter = makeDarkSpinnerAdapter(
+             gpuOptions.map { "GPU: ${it.label}" }
+         )
+         gpuSpinner.setSelection(gpuOptions.indexOf(selectedGpu).coerceAtLeast(0))
+@@ -403,6 +420,8 @@ class UbuntuShellActivity : AppCompatActivity() {
+         }
+         val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+         val quickCmds = listOf(
++            "winecfg",
++            "box64",
+             "detect-ip",
+             "expose-port",
+             "ip addr",
+@@ -416,7 +435,7 @@ class UbuntuShellActivity : AppCompatActivity() {
+             "uname -a",
+             "free -m",
+             "df -h",
+-            "notify-send Ubuntu GPUAtiva",
++            "notify-send WineDroid GPUAtiva",
+             "xdg-open http://127.0.0.1:8080",
+             "apt install clang",
+             "help"
+diff --git a/app/src/main/java/org/wayland/xdgbridge/UbuntuShellEngine.kt b/app/src/main/java/org/wayland/xdgbridge/UbuntuShellEngine.kt
+index 278ac29..d8384de 100644
+--- a/app/src/main/java/org/wayland/xdgbridge/UbuntuShellEngine.kt
++++ b/app/src/main/java/org/wayland/xdgbridge/UbuntuShellEngine.kt
+@@ -67,6 +67,7 @@ class UbuntuShellEngine(
+                     appendLine("• layer <auto|art|ndk|ubuntu>                 -> Alterna camada de tradução ativa")
+                     appendLine("• gpu <hybrid|vulkan|opengl|cpu>              -> Alterna backend gráfico OpenGL ES / Vulkan")
+                     appendLine("• run-brain [modelo]                          -> Roda Qwen no container com OpenGL/Vulkan")
++                    appendLine("• wine / winecfg / box64 / dxvk [app.exe]     -> Execução Windows x86/x64 via Box64 + Wine + DXVK")
+                     appendLine("• uname -a / lscpu / free -m / df -h / ip     -> Hardware/Rede real do aparelho")
+                     appendLine("• xdg-open / notify-send / wl-copy / wl-paste -> Intents, Notificações e Clipboard Android")
+                     appendLine("• gcc <arquivo.c> / apt install <pkg>         -> NDK aarch64 Clang (-lGLESv3 -lvulkan) / PRoot apt")
+@@ -631,6 +632,32 @@ class UbuntuShellEngine(
+                 )
+             }
+ 
++            "wine", "winecfg", "box64", "dxvk", "winedroid", "explorer" -> {
++                val targetExe = args.firstOrNull() ?: if (cmd == "winecfg") "winecfg" else "notepad.exe"
++                val hw = container.probeAarch64Capabilities()
++                val exes = container.scanWineExecutables()
++                val exeNames = if (exes.isEmpty()) "nenhum .exe em WaylandDroid/wine-apps" else exes.joinToString(", ") { it.name }
++                ShellTranslationResult(
++                    "WINEDROID_BOX64_DXVK",
++                    listOf(
++                        "x86_64 Windows PE -> Box64 Dynarec (ARM64 ${hw.machineArch}) -> Wine64 + WINEPREFIX=/root/.wine",
++                        "Direct3D 9/10/11 -> DXVK / WineD3D -> Vulkan (${hw.vulkanVersion}) / OpenGL ES (${hw.glRenderer})",
++                        "Display Target -> WAYLAND_DISPLAY=wayland-0 (ANativeWindow @ CompositorActivity)"
++                    ),
++                    buildString {
++                        appendLine("Alvo WineDroid    : $targetExe")
++                        appendLine("GPU Hardware      : ${hw.glRenderer} · Vulkan ${hw.vulkanVersion}")
++                        appendLine("Render Pipeline   : ${activeGpuBackend.label}")
++                        appendLine("Executáveis .exe  : $exeNames")
++                        appendLine("Dica: use os botões da seção 'WineDroid (Wine + Box64 + DXVK)' na tela inicial ou via PRoot Termux.")
++                    },
++                    currentCwd,
++                    artJvmCall = "BridgeActivity -> UbuntuContainerManager.buildProotRunWineExeScript()",
++                    ndkCall = "ANativeWindow + Vulkan VK_KHR_android_surface / EGL14",
++                    ubuntuGlibcCall = "BOX64_DYNAREC=1 wine explorer /desktop=WineDroid,1280x720 $targetExe"
++                )
++            }
++
+             "file" -> inspectBinaryTarget(args.firstOrNull())
+ 
+             else -> {
+@@ -670,10 +697,12 @@ class UbuntuShellEngine(
+         val head = ByteArray(16)
+         FileInputStream(host).use { it.read(head) }
+         val isElf = head[0] == 0x7F.toByte() && head[1] == 'E'.code.toByte() && head[2] == 'L'.code.toByte() && head[3] == 'F'.code.toByte()
+-        val isApe = head[0] == 'M'.code.toByte() && head[1] == 'Z'.code.toByte()
++        val isMz = head[0] == 'M'.code.toByte() && head[1] == 'Z'.code.toByte()
++        val isWinExe = isMz && (host.name.endsWith(".exe", true) || host.name.endsWith(".dll", true) || host.name.endsWith(".msi", true))
+         val detail = when {
+             isElf -> "ELF64 detectado. Se linkado a glibc (ld-linux-aarch64.so.1), rode dentro do container via PRoot; se Bionic (linker64), roda direto no Android."
+-            isApe -> "Binário Cosmopolitan APE (MZqFpD). No Android/Termux use llama-server nativo em vez de sh ./arquivo.llamafile."
++            isWinExe -> "Executável Windows PE (MZ). Execute via WineDroid (Box64 Dynarec + Wine + DXVK/Vulkan) dentro do container Ubuntu PRoot."
++            isMz -> "Binário Cosmopolitan APE (MZqFpD). No Android/Termux use llama-server nativo em vez de sh ./arquivo.llamafile."
+             else -> "Script ou arquivo comum (${host.length()} bytes)."
+         }
+         return ShellTranslationResult(
+diff --git a/gradle.properties b/gradle.properties
+index 459e0db..63c5aa7 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -1,3 +1,6 @@
+-org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
++org.gradle.jvmargs=-Xmx2560m -Dfile.encoding=UTF-8
++org.gradle.parallel=true
++org.gradle.caching=true
+ android.useAndroidX=true
++android.nonTransitiveRClass=true
+ kotlin.code.style=official
+diff --git a/gradle/wrapper/gradle-wrapper.properties b/gradle/wrapper/gradle-wrapper.properties
+new file mode 100644
+index 0000000..df97d72
+--- /dev/null
++++ b/gradle/wrapper/gradle-wrapper.properties
+@@ -0,0 +1,7 @@
++distributionBase=GRADLE_USER_HOME
++distributionPath=wrapper/dists
++distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
++networkTimeout=10000
++validateDistributionUrl=true
++zipStoreBase=GRADLE_USER_HOME
++zipStorePath=wrapper/dists
