@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/build-apk.yml b/.github/workflows/build-apk.yml
-index 491293d..23f9bf5 100644
+index 491293d..4c9e164 100644
 --- a/.github/workflows/build-apk.yml
 +++ b/.github/workflows/build-apk.yml
-@@ -4,32 +4,82 @@ on:
+@@ -4,32 +4,104 @@ on:
    push:
      branches: [ main, master ]
    pull_request:
@@ -10,7 +10,7 @@ index 491293d..23f9bf5 100644
    workflow_dispatch:
  
 +permissions:
-+  contents: read
++  contents: write
 +
 +concurrency:
 +  group: winedroid-apk-${{ github.ref }}
@@ -92,6 +92,28 @@ index 491293d..23f9bf5 100644
            path: app/build/outputs/apk/debug/app-debug.apk
 +          if-no-files-found: error
 +          retention-days: 30
++
++      - name: Publish WineDroid APK to GitHub Releases
++        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
++        continue-on-error: true
++        env:
++          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++        shell: bash
++        run: |
++          set -euo pipefail
++          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
++          cp "$APK_SRC" WineDroid-debug.apk
++          TAG="latest-apk"
++          if gh release view "$TAG" >/dev/null 2>&1; then
++            gh release upload "$TAG" WineDroid-debug.apk --clobber
++            gh release edit "$TAG" \
++              --title "WineDroid Debug APK (Build #${{ github.run_number }})" \
++              --notes "APK compilado automaticamente pelo GitHub Actions (commit \`${{ github.sha }}\`)."
++          else
++            gh release create "$TAG" WineDroid-debug.apk \
++              --title "WineDroid Debug APK (Build #${{ github.run_number }})" \
++              --notes "APK compilado automaticamente pelo GitHub Actions (commit \`${{ github.sha }}\`)."
++          fi
 diff --git a/README_PTBR.md b/README_PTBR.md
 index a975fa6..c6bbadd 100644
 --- a/README_PTBR.md
