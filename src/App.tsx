@@ -40,20 +40,20 @@ const AUDIT_FIXES: AuditItem[] = [
     outcome: 'Sincronização com pthread_mutex_t, accept() não-bloqueante de até 16 clientes, resize dinâmico e clique direito real.',
   },
   {
-    area: 'Motor WineDroid',
-    title: 'Execução de .exe/.msi via Wine + Box64 + DXVK/WineD3D',
+    area: 'Motor WineDroid (Windows)',
+    title: 'Aba Programas Windows · Wine + Box64 + DXVK/WineD3D',
     detail:
-      'O repositório já possuía o container Ubuntu ARM64 e o compositor, mas não tinha seletor de renderer DirectX, scanner de .exe nem scripts de instalação Wine/Box64.',
-    files: 'UbuntuContainerManager.kt · UbuntuShellEngine.kt · BridgeActivity.kt · UbuntuShellActivity.kt',
-    outcome: 'Card dedicado na tela inicial, detecção de arquivos .exe/.msi em WaylandDroid/wine-apps/ e comandos wine/box64/dxvk.',
+      'Separação completa do Llama Programmer: aba dedicada para executar arquivos .exe/.msi via Box64 + Wine64 com DXVK (Vulkan), WineD3D Zink ou VirGL.',
+    files: 'BridgeActivity.kt · UbuntuContainerManager.kt · UbuntuShellEngine.kt',
+    outcome: 'Scanner automático em WaylandDroid/wine-apps/, desktop virtual configurável e instalação guiada de Wine + Box64 + DXVK.',
   },
   {
-    area: 'Interface e Rede Android',
-    title: 'Contraste dos Spinners em modo claro, reuseAddress de sockets e marca WineDroid',
+    area: 'Tradutor Linux & Interface',
+    title: 'Aba Programas Linux (Wayland / ELF / AppImage / Box64) + Contraste UI',
     detail:
-      'ArrayAdapter padrão deixava o texto dos seletores preto sobre fundo escuro (#0F172A) quando o celular usava tema claro. ServerSocket também falhava ao reabrir a porta rapidamente.',
-    files: 'BridgeActivity.kt · UbuntuShellActivity.kt · BridgeSessionService.kt · app/proguard-rules.pro',
-    outcome: 'Adapter escuro de alto contraste em todos os seletores, SO_REUSEADDR no encaminhador LAN e notificações atualizadas para WineDroid.',
+      'Aba dedicada ao tradutor original do WaylandDroid: detecta binários ELF ARM64/x86_64, .AppImage, .sh e .deb em WaylandDroid/linux-apps/ e baixa projetos do GitHub.',
+    files: 'BridgeActivity.kt · UbuntuContainerManager.kt · UbuntuShellActivity.kt · BridgeSessionService.kt',
+    outcome: 'Execução ARM64 nativa ou x86_64 via Box64 no PRoot com Wayland/Xwayland, Spinners escuros corrigidos e SO_REUSEADDR.',
   },
 ];
 

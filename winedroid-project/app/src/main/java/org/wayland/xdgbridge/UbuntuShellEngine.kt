@@ -68,6 +68,7 @@ class UbuntuShellEngine(
                     appendLine("• gpu <hybrid|vulkan|opengl|cpu>              -> Alterna backend gráfico OpenGL ES / Vulkan")
                     appendLine("• run-brain [modelo]                          -> Roda Qwen no container com OpenGL/Vulkan")
                     appendLine("• wine / winecfg / box64 / dxvk [app.exe]     -> Execução Windows x86/x64 via Box64 + Wine + DXVK")
+                    appendLine("• linux / appimage / elf / wayland [binário]  -> Tradutor Linux (ELF ARM64 nativo ou x86_64 Box64)")
                     appendLine("• uname -a / lscpu / free -m / df -h / ip     -> Hardware/Rede real do aparelho")
                     appendLine("• xdg-open / notify-send / wl-copy / wl-paste -> Intents, Notificações e Clipboard Android")
                     appendLine("• gcc <arquivo.c> / apt install <pkg>         -> NDK aarch64 Clang (-lGLESv3 -lvulkan) / PRoot apt")
@@ -649,12 +650,41 @@ class UbuntuShellEngine(
                         appendLine("GPU Hardware      : ${hw.glRenderer} · Vulkan ${hw.vulkanVersion}")
                         appendLine("Render Pipeline   : ${activeGpuBackend.label}")
                         appendLine("Executáveis .exe  : $exeNames")
-                        appendLine("Dica: use os botões da seção 'WineDroid (Wine + Box64 + DXVK)' na tela inicial ou via PRoot Termux.")
+                        appendLine("Dica: use a aba 'Programas Windows' na tela inicial para executar via PRoot Termux.")
                     },
                     currentCwd,
                     artJvmCall = "BridgeActivity -> UbuntuContainerManager.buildProotRunWineExeScript()",
                     ndkCall = "ANativeWindow + Vulkan VK_KHR_android_surface / EGL14",
                     ubuntuGlibcCall = "BOX64_DYNAREC=1 wine explorer /desktop=WineDroid,1280x720 $targetExe"
+                )
+            }
+
+            "linux", "linux-run", "appimage", "elf", "wayland", "xwayland" -> {
+                val targetBin = args.firstOrNull() ?: "xterm"
+                val hw = container.probeAarch64Capabilities()
+                val progs = container.scanLinuxPrograms()
+                val progNames = if (progs.isEmpty()) {
+                    "nenhum binário em WaylandDroid/linux-apps"
+                } else {
+                    progs.joinToString(", ") { "${it.name} [${container.inspectElfArch(it)}]" }
+                }
+                ShellTranslationResult(
+                    "LINUX_WAYLAND_TRANSLATOR",
+                    listOf(
+                        "ELF ARM64 (aarch64) -> PRoot --link2symlink glibc -> execução nativa sem emulação",
+                        "ELF x86_64 -> Box64 Dynarec (BOX64_DYNAREC=1) -> syscall Linux + Wayland/Xwayland",
+                        "Display Target -> WAYLAND_DISPLAY=wayland-0 / DISPLAY=:0 (CompositorActivity)"
+                    ),
+                    buildString {
+                        appendLine("Alvo Linux        : $targetBin")
+                        appendLine("GPU Container     : ${activeGpuBackend.label} (${hw.glRenderer})")
+                        appendLine("Programas locais  : $progNames")
+                        appendLine("Dica: use a aba 'Programas Linux' na tela inicial para rodar binários, .AppImage e apps do GitHub.")
+                    },
+                    currentCwd,
+                    artJvmCall = "BridgeActivity -> UbuntuContainerManager.buildProotRunLinuxProgramScript()",
+                    ndkCall = "ANativeWindow + wayland-0 Unix socket (xdg_toplevel)",
+                    ubuntuGlibcCall = "WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 ${container.buildGpuInlineEnv(activeGpuBackend)} $targetBin"
                 )
             }
 
@@ -700,9 +730,9 @@ class UbuntuShellEngine(
         val isMz = head[0] == 'M'.code.toByte() && head[1] == 'Z'.code.toByte()
         val isWinExe = isMz && (host.name.endsWith(".exe", true) || host.name.endsWith(".dll", true) || host.name.endsWith(".msi", true))
         val detail = when {
-            isElf -> "ELF64 detectado. Se linkado a glibc (ld-linux-aarch64.so.1), rode dentro do container via PRoot; se Bionic (linker64), roda direto no Android."
-            isWinExe -> "Executável Windows PE (MZ). Execute via WineDroid (Box64 Dynarec + Wine + DXVK/Vulkan) dentro do container Ubuntu PRoot."
-            isMz -> "Binário Cosmopolitan APE (MZqFpD). No Android/Termux use llama-server nativo em vez de sh ./arquivo.llamafile."
+            isElf -> "${container.inspectElfArch(host)} detectado. Rode pela aba 'Programas Linux' via PRoot (ARM64 nativo ou Box64 para x86_64) com Wayland/Zink."
+            isWinExe -> "Executável Windows PE (MZ). Execute pela aba 'Programas Windows' (Box64 Dynarec + Wine + DXVK/Vulkan) dentro do container Ubuntu PRoot."
+            isMz -> "Binário Cosmopolitan APE (MZqFpD). Recomendado usar no app Llama Programmer."
             else -> "Script ou arquivo comum (${host.length()} bytes)."
         }
         return ShellTranslationResult(

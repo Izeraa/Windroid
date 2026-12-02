@@ -13,6 +13,7 @@ import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.EOFException
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -66,6 +67,19 @@ class UbuntuContainerManager(
         }
     }
 
+    enum class LinuxAbiMode(val id: String, val label: String) {
+        AUTO("auto", "Auto (ELF ARM64 nativo vs x86_64 Box64)"),
+        ARM64_NATIVE("arm64", "ARM64 Nativo (aarch64 PRoot glibc)"),
+        X86_64_BOX64("box64", "x86_64 -> Box64 Dynarec (Linux x64)"),
+        WAYLAND_X11("xwayland", "GUI Wayland / Xwayland (:0 -> wayland-0)");
+
+        companion object {
+            fun fromId(raw: String?): LinuxAbiMode {
+                return values().firstOrNull { it.id == raw } ?: AUTO
+            }
+        }
+    }
+
     data class Aarch64HardwareReport(
         val machineArch: String,
         val abis: String,
@@ -106,6 +120,7 @@ class UbuntuContainerManager(
     val rootfsDir: File = File(context.filesDir, "ubuntu-rootfs").apply { mkdirs() }
     val containerMetaDir: File = File(waylandRootDir, ".ubuntu-container").apply { mkdirs() }
     val wineAppsDir: File = File(waylandRootDir, "wine-apps").apply { mkdirs() }
+    val linuxAppsDir: File = File(waylandRootDir, "linux-apps").apply { mkdirs() }
 
     fun scanWineExecutables(): List<File> {
         val found = mutableListOf<File>()
@@ -113,6 +128,65 @@ class UbuntuContainerManager(
         for (r in roots) {
             r.walkTopDown().maxDepth(3).filter {
                 it.isFile && (it.name.endsWith(".exe", true) || it.name.endsWith(".msi", true))
+            }.forEach { file ->
+                if (found.none { it.absolutePath == file.absolutePath }) {
+                    found.add(file)
+                }
+            }
+        }
+        return found.sortedBy { it.name.lowercase() }
+    }
+
+    fun inspectElfArch(file: File): String {
+        val nameLower = file.name.lowercase()
+        if (nameLower.endsWith(".sh")) return "Shell Script (.sh)"
+        if (nameLower.endsWith(".py")) return "Python Script (.py)"
+        if (nameLower.endsWith(".deb")) return "Pacote Debian (.deb)"
+        return try {
+            val hdr = ByteArray(20)
+            val n = FileInputStream(file).use { it.read(hdr) }
+            if (n >= 20 && hdr[0] == 0x7F.toByte() && hdr[1] == 'E'.code.toByte() &&
+                hdr[2] == 'L'.code.toByte() && hdr[3] == 'F'.code.toByte()
+            ) {
+                val eMachine = (hdr[18].toInt() and 0xFF) or ((hdr[19].toInt() and 0xFF) shl 8)
+                val baseTag = when (eMachine) {
+                    0xB7 -> "ELF ARM64 (aarch64 nativo)"
+                    0x3E -> "ELF x86_64 (Box64 Dynarec)"
+                    0x03 -> "ELF x86 32-bit (Box86/QEMU)"
+                    0x28 -> "ELF ARM 32-bit"
+                    else -> "ELF Linux (0x${eMachine.toString(16)})"
+                }
+                if (nameLower.endsWith(".appimage")) "$baseTag · AppImage" else baseTag
+            } else if (nameLower.endsWith(".appimage")) {
+                "AppImage Linux"
+            } else {
+                "Binário / Arquivo Linux"
+            }
+        } catch (_: Throwable) {
+            if (nameLower.endsWith(".appimage")) "AppImage Linux" else "Arquivo Linux"
+        }
+    }
+
+    fun scanLinuxPrograms(): List<File> {
+        val found = mutableListOf<File>()
+        val linuxExts = setOf(".appimage", ".sh", ".deb", ".py", ".bin", ".run")
+        val skipDirs = setOf(".brains", ".ubuntu-container", "wine-apps")
+        val roots = listOf(linuxAppsDir, waylandRootDir)
+        for (r in roots) {
+            r.walkTopDown().maxDepth(3).onEnter { dir ->
+                !skipDirs.contains(dir.name)
+            }.filter { f ->
+                if (!f.isFile) return@filter false
+                val lower = f.name.lowercase()
+                if (linuxExts.any { lower.endsWith(it) }) return@filter true
+                if (!f.name.contains('.') && f.length() >= 64L) {
+                    val hdr = ByteArray(4)
+                    val read = runCatching { FileInputStream(f).use { it.read(hdr) } }.getOrDefault(0)
+                    return@filter read == 4 &&
+                        hdr[0] == 0x7F.toByte() && hdr[1] == 'E'.code.toByte() &&
+                        hdr[2] == 'L'.code.toByte() && hdr[3] == 'F'.code.toByte()
+                }
+                false
             }.forEach { file ->
                 if (found.none { it.absolutePath == file.absolutePath }) {
                     found.add(file)
@@ -791,6 +865,111 @@ class UbuntuContainerManager(
                 wine explorer /desktop=WineDroid,$safeRes "${'$'}TARGET"
               else
                 echo "Wine não encontrado no Ubuntu PRoot. Execute primeiro: Instalar Wine + Box64 + DXVK."
+              fi
+            '
+        """.trimIndent()
+    }
+
+    fun buildProotInstallLinuxTranslatorScript(
+        gpu: GpuBackend = GpuBackend.OPENGL_VULKAN_HYBRID
+    ): String {
+        val rootPath = rootfsDir.absolutePath
+        val sharedPath = waylandRootDir.absolutePath
+        val gpuInline = buildGpuInlineEnv(gpu)
+        return """
+            pkg update -y >/dev/null 2>&1 || true
+            command -v proot >/dev/null 2>&1 || pkg install -y proot wget curl tar xz-utils unzip
+            UBUNTU_ROOT="${'$'}HOME/ubuntu-rootfs"
+            [ -d "/data/data/com.termux/files/usr/var/lib/proot-distro/installed-rootfs/ubuntu/bin" ] && UBUNTU_ROOT="/data/data/com.termux/files/usr/var/lib/proot-distro/installed-rootfs/ubuntu"
+            [ -w "$rootPath" ] && [ -f "$rootPath/bin/bash" ] && UBUNTU_ROOT="$rootPath"
+            TMP_WORK="${'$'}{TMPDIR:-${'$'}HOME/.tmp}"
+            mkdir -p "${'$'}TMP_WORK" "${'$'}UBUNTU_ROOT/root" "${'$'}UBUNTU_ROOT/etc" "${'$'}UBUNTU_ROOT/tmp" || exit 1
+            if [ ! -f "${'$'}UBUNTU_ROOT/bin/bash" ]; then
+              cd "${'$'}UBUNTU_ROOT" || exit 1
+              curl -fL --retry 3 -C - -o "${'$'}TMP_WORK/ubuntu-base-arm64.tar.gz" "$UBUNTU_BASE_ARM64_URL"
+              proot --link2symlink -0 tar -xzf "${'$'}TMP_WORK/ubuntu-base-arm64.tar.gz" || tar -xzf "${'$'}TMP_WORK/ubuntu-base-arm64.tar.gz" || true
+              rm -f "${'$'}TMP_WORK/ubuntu-base-arm64.tar.gz"
+            fi
+            echo "nameserver 8.8.8.8" > "${'$'}UBUNTU_ROOT/etc/resolv.conf"
+            BIND_ARGS="-b /dev -b /proc -b /sys"
+            [ -r /sdcard ] && BIND_ARGS="${'$'}BIND_ARGS -b /sdcard:/sdcard"
+            [ -r "$sharedPath" ] && BIND_ARGS="${'$'}BIND_ARGS -b $sharedPath:/mnt/waylanddroid"
+            proot --link2symlink -0 -r "${'$'}UBUNTU_ROOT" ${'$'}BIND_ARGS -w /root /usr/bin/env -i HOME=/root TMPDIR=/tmp DEBIAN_FRONTEND=noninteractive $gpuInline PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/bash -lc '
+              apt-get update && apt-get install -y gcc g++ make cmake pkg-config file patchelf curl wget unzip ca-certificates \
+                libwayland-client0 libwayland-egl1 libxkbcommon0 libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri \
+                xwayland xterm x11-apps dbus-x11 libgtk-3-0 libsdl2-2.0-0 &&
+              apt-get install -y box64 || true &&
+              echo "=== Tradutor Linux (ARM64 + Box64 + Wayland/X11) Pronto ===" &&
+              uname -m && (command -v box64 >/dev/null 2>&1 && box64 --version || echo "box64 opcional: disponivel via PPA se precisar rodar binarios x86_64")
+            '
+        """.trimIndent()
+    }
+
+    fun buildProotRunLinuxProgramScript(
+        programTarget: String = "xterm",
+        gpu: GpuBackend = GpuBackend.OPENGL_VULKAN_HYBRID,
+        abiMode: LinuxAbiMode = LinuxAbiMode.AUTO
+    ): String {
+        val rootPath = rootfsDir.absolutePath
+        val sharedPath = waylandRootDir.absolutePath
+        val gpuInline = buildGpuInlineEnv(gpu)
+        val cleanTarget = programTarget.trim().ifEmpty { "xterm" }
+        val escapedTarget = cleanTarget.replace("'", "'\"'\"'")
+        val forceBox64 = if (abiMode == LinuxAbiMode.X86_64_BOX64) "1" else "0"
+        return """
+            pkg update -y >/dev/null 2>&1 || true
+            command -v proot >/dev/null 2>&1 || pkg install -y proot wget curl tar
+            UBUNTU_ROOT="${'$'}HOME/ubuntu-rootfs"
+            [ -d "/data/data/com.termux/files/usr/var/lib/proot-distro/installed-rootfs/ubuntu/bin" ] && UBUNTU_ROOT="/data/data/com.termux/files/usr/var/lib/proot-distro/installed-rootfs/ubuntu"
+            [ -w "$rootPath" ] && [ -f "$rootPath/bin/bash" ] && UBUNTU_ROOT="$rootPath"
+            BIND_ARGS="-b /dev -b /proc -b /sys"
+            [ -r /sdcard ] && BIND_ARGS="${'$'}BIND_ARGS -b /sdcard:/sdcard"
+            [ -r "$sharedPath" ] && BIND_ARGS="${'$'}BIND_ARGS -b $sharedPath:/mnt/waylanddroid"
+            mkdir -p "${'$'}HOME/WaylandDroid/linux-apps"
+            BIND_ARGS="${'$'}BIND_ARGS -b ${'$'}HOME/WaylandDroid:/mnt/termux_waylanddroid"
+            proot --link2symlink -0 -r "${'$'}UBUNTU_ROOT" ${'$'}BIND_ARGS -w /mnt/waylanddroid/linux-apps /usr/bin/env -i HOME=/root TMPDIR=/tmp WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XDG_RUNTIME_DIR=/tmp/wayland-runtime BOX64_DYNAREC=1 $gpuInline PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/bash -lc '
+              TARGET="$escapedTarget"
+              if [ -f "/mnt/waylanddroid/linux-apps/$escapedTarget" ]; then
+                TARGET="/mnt/waylanddroid/linux-apps/$escapedTarget"
+              elif [ -f "/mnt/waylanddroid/$escapedTarget" ]; then
+                TARGET="/mnt/waylanddroid/$escapedTarget"
+              fi
+              echo "=== Tradutor Linux (${abiMode.id}): executando ${'$'}TARGET ==="
+              if [ -f "${'$'}TARGET" ]; then
+                chmod +x "${'$'}TARGET" 2>/dev/null || true
+                case "${'$'}TARGET" in
+                  *.deb)
+                    apt-get update && apt-get install -y "${'$'}TARGET"
+                    exit 0
+                    ;;
+                  *.sh)
+                    bash "${'$'}TARGET"
+                    exit 0
+                    ;;
+                  *.py)
+                    python3 "${'$'}TARGET"
+                    exit 0
+                    ;;
+                  *.AppImage|*.appimage)
+                    export APPIMAGE_EXTRACT_AND_RUN=1
+                    ;;
+                esac
+                FILE_INFO="$(file "${'$'}TARGET" 2>/dev/null || true)"
+                if [ "$forceBox64" = "1" ] || echo "${'$'}FILE_INFO" | grep -qiE "x86-64|x86_64|AMD64"; then
+                  if command -v box64 >/dev/null 2>&1; then
+                    box64 "${'$'}TARGET"
+                  else
+                    echo "Binário x86_64 detectado mas box64 não está instalado. Toque em Instalar Tradutor Linux + Box64."
+                  fi
+                else
+                  "${'$'}TARGET"
+                fi
+              else
+                if [ "$forceBox64" = "1" ] && command -v box64 >/dev/null 2>&1; then
+                  box64 ${'$'}TARGET
+                else
+                  ${'$'}TARGET
+                fi
               fi
             '
         """.trimIndent()
